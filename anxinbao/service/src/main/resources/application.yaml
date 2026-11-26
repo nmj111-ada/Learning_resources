@@ -1,0 +1,8 @@
+server:
+  port: 18082
+
+spring:
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/insurance
+    username: insurance
+    password: ${DB_PASSWORD}
