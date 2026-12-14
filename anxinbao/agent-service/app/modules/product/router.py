@@ -6,7 +6,7 @@ from app.infra.database import get_session, AsyncSessionFactory
 from app.modules.product.schemas import ProductResponse
 from app.modules.product.service import ProductService
 
-router = APIRouter(prefix="/api/v1/products", tags=["产品相关接口"])
+router = APIRouter(prefix="/api/v1/products", tags=["产品相关接口"]) #prefix是统一前缀,tags是当前接口的说明
 
 # 1.抽取公共函数，来生成service
 def get_product_service(session: AsyncSession = Depends(get_session)):

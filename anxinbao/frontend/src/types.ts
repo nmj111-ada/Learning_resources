@@ -23,6 +23,9 @@ export interface UserSummary {
 }
 
 export interface AuthSession {
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
   user: UserSummary;
 }
 
@@ -108,3 +111,72 @@ export type AdditionalInfo =
   | { type: 'clause_sources'; sources: ClauseSource[] }
   | { type: 'products'; title: string; products: AdditionalProduct[] }
   | { type: 'policies'; title: string; policies: AdditionalPolicy[] };
+
+export interface PricingTemplate {
+  schema_version: string;
+  schema: {
+    fields: Array<{
+      key: string;
+      label: string;
+      type: 'integer' | 'money' | 'plan_select' | 'select';
+      required: boolean;
+      min?: number;
+      max?: number;
+      options_ref?: string;
+      options?: Array<number | { value: string; label: string }>;
+    }>;
+    plan_options?: Array<{ value: string; label: string }>;
+  };
+}
+
+export interface PremiumQuote {
+  quote_id: string;
+  total_premium: number;
+  pricing_mode: string;
+  expires_at: string;
+  currency: string;
+}
+
+export interface CustomerOrder {
+  id: string;
+  orderNumber: string;
+  productName: string | null;
+  totalPremium: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface CustomerPolicy {
+  id: string;
+  policyNumber: string;
+  productName: string;
+  status: string;
+  effectiveAt: string;
+  expiresAt: string | null;
+  lifetimeCoverage: boolean;
+}
+
+export interface CustomerClaim {
+  id: string;
+  policyId: string | null;
+  claimNumber: string | null;
+  productName: string | null;
+  claimType: string;
+  amount: number | null;
+  description: string | null;
+  status: string;
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export interface PlanOrderLink {
+  planId: string;
+  itemId: string;
+}
+
+export interface InsurancePlan {
+  id: string;
+  plan_name: string;
+  status: 'uninsured' | 'applying' | 'insured';
+  items: { id: string; product_id: number; status: 'uninsured' | 'insured' }[];
+}

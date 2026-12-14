@@ -6,10 +6,11 @@ import {
 import { Alert, Button, Empty, Modal, Segmented, Skeleton } from 'antd';
 import { useEffect, useState } from 'react';
 
-import { listProducts } from './api';
+import { ApiError, getProduct, listProducts } from './api';
 import { AuthModal } from './AuthModal';
 import { CATEGORY_LABELS } from './categoryLabels';
 import { ProductCard } from './ProductCard';
+import { PremiumQuoteForm } from './PremiumQuoteForm';
 import type { AuthSession, InsuranceCategory, Product } from './types';
 
 type CategoryFilter = InsuranceCategory | 'all';
@@ -28,6 +29,7 @@ interface HomePageProps {
   onAuthenticated: (session: AuthSession) => void;
   onLogout: () => void;
   onConsult: () => void;
+  onCustomerBusiness: () => void;
 }
 
 export function HomePage({
@@ -36,6 +38,7 @@ export function HomePage({
   onAuthenticated,
   onLogout,
   onConsult,
+  onCustomerBusiness,
 }: HomePageProps) {
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [products, setProducts] = useState<Product[]>([]);
@@ -44,7 +47,11 @@ export function HomePage({
   const [authOpen, setAuthOpen] = useState(initialAuthOpen);
   const [consultAfterLogin, setConsultAfterLogin] = useState(initialAuthOpen);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [detail, setDetail] = useState<Product | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailReloadKey, setDetailReloadKey] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const selectedProductId = selectedProduct?.id;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,6 +68,39 @@ export function HomePage({
       });
     return () => controller.abort();
   }, [category, reloadKey]);
+
+  useEffect(() => {
+    if (selectedProductId === undefined) return;
+    const controller = new AbortController();
+    getProduct(selectedProductId, controller.signal)
+      .then((product) => {
+        if (!controller.signal.aborted) setDetail(product);
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return;
+        setDetailError(reason instanceof ApiError && reason.status === 404
+          ? '该产品不存在或已下架'
+          : '暂时无法加载详情，请重试');
+      });
+    return () => controller.abort();
+  }, [selectedProductId, detailReloadKey]);
+
+  function openProduct(product: Product) {
+    setDetail(null);
+    setDetailError(null);
+    setSelectedProduct(product);
+  }
+
+  function closeProduct() {
+    setSelectedProduct(null);
+    setDetail(null);
+    setDetailError(null);
+  }
+
+  function retryProduct() {
+    setDetailError(null);
+    setDetailReloadKey((key) => key + 1);
+  }
 
   function openAuth(continueToAdvisor = false) {
     setConsultAfterLogin(continueToAdvisor);
@@ -98,6 +138,7 @@ export function HomePage({
             {session ? (
               <>
                 <span className="user-name">{session.user.displayName || session.user.username}</span>
+                <Button type="text" onClick={onCustomerBusiness}>我的保险</Button>
                 <Button type="text" onClick={onLogout}>退出</Button>
               </>
             ) : (
@@ -158,7 +199,7 @@ export function HomePage({
           ) : products.length ? (
             <div className="product-grid">
               {products.map((product) => (
-                <ProductCard key={product.id} product={product} onView={setSelectedProduct} />
+                <ProductCard key={product.id} product={product} onView={openProduct} />
               ))}
             </div>
           ) : (
@@ -186,27 +227,39 @@ export function HomePage({
 
       <Modal
         open={selectedProduct !== null}
-        title={selectedProduct?.name}
+        title={detail?.name ?? selectedProduct?.name}
         footer={[
-          <Button key="close" onClick={() => setSelectedProduct(null)}>关闭</Button>,
-          <Button key="consult" type="primary" onClick={consult}>咨询顾问</Button>,
+          <Button key="close" onClick={closeProduct}>关闭</Button>,
+          <Button key="consult" type="primary" disabled={!detail} onClick={() => {
+            closeProduct();
+            consult();
+          }}>咨询顾问</Button>,
         ]}
-        onCancel={() => setSelectedProduct(null)}
+        onCancel={closeProduct}
         width={620}
       >
-        {selectedProduct ? (
+        {detailError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={detailError}
+            action={<Button onClick={retryProduct}>重新加载</Button>}
+          />
+        ) : detail ? (
           <div className="product-detail">
-            <p>{selectedProduct.description}</p>
+            <p>{detail.description}</p>
             <dl>
-              <div><dt>承保公司</dt><dd>{selectedProduct.insurer}</dd></div>
-              <div><dt>保险类型</dt><dd>{CATEGORY_LABELS[selectedProduct.category]}</dd></div>
-              <div><dt>适合人群</dt><dd>{selectedProduct.target_group}</dd></div>
-              <div><dt>保费参考</dt><dd>¥{selectedProduct.min_premium.toLocaleString('zh-CN')} 起/年</dd></div>
+              <div><dt>条款名称</dt><dd>{detail.clause_name}</dd></div>
+              <div><dt>承保公司</dt><dd>{detail.insurer}</dd></div>
+              <div><dt>保险类型</dt><dd>{CATEGORY_LABELS[detail.category]}</dd></div>
+              <div><dt>适合人群</dt><dd>{detail.target_group}</dd></div>
+              <div><dt>保费参考</dt><dd>¥{detail.min_premium.toLocaleString('zh-CN')} 起/年</dd></div>
             </dl>
             <h4>产品亮点</h4>
-            <ul>{selectedProduct.highlights.map((item) => <li key={item}>{item}</li>)}</ul>
+            <ul>{detail.highlights.map((item) => <li key={item}>{item}</li>)}</ul>
+            <PremiumQuoteForm key={detail.id} productId={detail.id} accessToken={session?.access_token} onOrderCreated={onCustomerBusiness} />
           </div>
-        ) : null}
+        ) : <Skeleton active />}
       </Modal>
     </div>
   );

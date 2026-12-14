@@ -1,21 +1,14 @@
 package com.itheima.service.service;
 
-import com.itheima.service.mapper.ProductMapper;
 import com.itheima.service.pojo.ProductResponse;
-import org.springframework.stereotype.Service;
 
 import java.util.List;
 
-@Service
-public class ProductService {
-    private final ProductMapper productMapper;
+public interface ProductService {
 
-    // 构造器注入 ProductMapper
-    public ProductService(ProductMapper productMapper) {
-        this.productMapper = productMapper;
-    }
+    /** 查询上架商品，分类为空时返回全部上架商品。 */
+    List<ProductResponse> listProducts(String category);
 
-    public List<ProductResponse> listProducts(String category) {
-        return productMapper.listProducts(category);
-    }
+    /** 根据 ID 查询上架商品。商品不存在或已下架时返回 404。 */
+    ProductResponse getProduct(long id);
 }

@@ -19,7 +19,8 @@ class ChatService:
         """实现Agent流式对话的函数"""
 
         # 1.校验，判断当前thread_id是否属于当前用户
-        chat_thread = await self.repository.required_owner(user_id, request.thread_id)
+        chat_thread = \
+            await self.repository.required_owner(user_id, request.thread_id)
         if not chat_thread:
             # 指定会话不属于当前用户
             raise ChatThreadNotFound()

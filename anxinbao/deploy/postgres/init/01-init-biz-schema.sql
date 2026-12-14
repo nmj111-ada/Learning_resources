@@ -260,6 +260,114 @@ CREATE INDEX IF NOT EXISTS idx_product_pricing_schemas_product
 CREATE INDEX IF NOT EXISTS idx_product_pricing_bindings_product
     ON product_pricing_bindings(product_id, status);
 
+INSERT INTO insurer_api_adapters (
+    id, insurer_code, adapter_type, adapter_name, config, status
+)
+VALUES
+('41000000-0000-0000-0000-000000000001', 'mock_fosun', 'mock', '复星联合 mock 试算适配器', '{}'::jsonb, 'active'),
+('41000000-0000-0000-0000-000000000002', 'mock_zhongan', 'mock', '众安保险 mock 试算适配器', '{}'::jsonb, 'active'),
+('41000000-0000-0000-0000-000000000003', 'mock_cpci', 'mock', '太平洋财险 mock 试算适配器', '{}'::jsonb, 'active')
+ON CONFLICT (insurer_code) DO UPDATE
+SET adapter_type = EXCLUDED.adapter_type,
+    adapter_name = EXCLUDED.adapter_name,
+    config = EXCLUDED.config,
+    status = EXCLUDED.status,
+    updated_at = CURRENT_TIMESTAMP;
+
+INSERT INTO product_pricing_schemas (
+    id, product_id, scenario, schema_version, schema_json, schema_hash, status, activated_at
+)
+VALUES
+('40000000-0000-0000-0000-000000000001', 2, 'premium_by_coverage', '2026-06-09.v1',
+ '{
+   "title": "达尔文12号重大疾病保险试算",
+   "fields": [
+     {"key": "plan_code", "label": "保障计划", "type": "plan_select", "required": true, "options_ref": "plan_options"},
+     {"key": "insured.age", "label": "被保人年龄", "type": "integer", "required": true, "min": 0, "max": 35},
+     {"key": "insured.gender", "label": "被保人性别", "type": "select", "required": true, "options": [{"value": "male", "label": "男"}, {"value": "female", "label": "女"}]},
+     {"key": "coverage.coverage_amount", "label": "基本保险金额", "type": "money", "required": true, "options": [300000, 500000, 1000000]},
+     {"key": "coverage.payment_period", "label": "缴费年限", "type": "select", "required": true, "options": [{"value": "10y", "label": "10年"}, {"value": "20y", "label": "20年"}, {"value": "30y", "label": "30年"}]},
+     {"key": "coverage.coverage_period", "label": "保障期限", "type": "select", "required": true, "options": [{"value": "lifetime", "label": "终身"}]}
+   ],
+   "plan_options": [
+     {"value": "basic", "label": "基础责任"},
+     {"value": "classic", "label": "经典责任"},
+     {"value": "premium", "label": "尊享责任"}
+   ],
+   "rules": []
+ }'::jsonb, NULL, 'active', CURRENT_TIMESTAMP),
+('40000000-0000-0000-0000-000000000002', 6, 'premium_by_coverage', '2026-06-09.v1',
+ '{
+   "title": "众安尊享e生百万医疗险2026版试算",
+   "fields": [
+     {"key": "plan_code", "label": "保障计划", "type": "plan_select", "required": true, "options_ref": "plan_options"},
+     {"key": "insured.age", "label": "被保人年龄", "type": "integer", "required": true, "min": 0, "max": 70},
+     {"key": "insured.social_security", "label": "是否有社保", "type": "select", "required": true, "options": [{"value": "yes", "label": "有"}, {"value": "no", "label": "无"}]},
+     {"key": "coverage.deductible", "label": "免赔额", "type": "money", "required": true, "options": [0, 10000]},
+     {"key": "coverage.coverage_amount", "label": "一般医疗保额", "type": "money", "required": true, "options": [1000000, 2000000]}
+   ],
+   "plan_options": [
+     {"value": "standard", "label": "标准版"},
+     {"value": "plus", "label": "升级版"}
+   ],
+   "rules": []
+ }'::jsonb, NULL, 'active', CURRENT_TIMESTAMP),
+('40000000-0000-0000-0000-000000000003', 10, 'premium_by_coverage', '2026-06-09.v1',
+ '{
+   "title": "太平洋小蜜蜂6号综合意外险试算",
+   "fields": [
+     {"key": "plan_code", "label": "保障计划", "type": "plan_select", "required": true, "options_ref": "plan_options"},
+     {"key": "insured.age", "label": "被保人年龄", "type": "integer", "required": true, "min": 18, "max": 65},
+     {"key": "insured.occupation_class", "label": "承保职业", "type": "select", "required": true, "options": [{"value": "1-4", "label": "1-4类"}, {"value": "5-6", "label": "5-6类"}]},
+     {"key": "coverage.coverage_amount", "label": "意外身故/伤残保额", "type": "money", "required": true, "options": [300000, 500000, 1000000]}
+   ],
+   "plan_options": [
+     {"value": "basic", "label": "基础版", "description": "低保费基础保障"},
+     {"value": "classic", "label": "经典版", "description": "均衡保障"},
+     {"value": "premium", "label": "尊享版", "description": "高额保障"}
+   ],
+   "rules": []
+ }'::jsonb, NULL, 'active', CURRENT_TIMESTAMP)
+ON CONFLICT (product_id, scenario, schema_version) DO UPDATE
+SET schema_json = EXCLUDED.schema_json,
+    schema_hash = EXCLUDED.schema_hash,
+    status = EXCLUDED.status,
+    activated_at = EXCLUDED.activated_at;
+
+INSERT INTO product_pricing_bindings (
+    id, product_id, pricing_schema_id, adapter_id,
+    external_product_code, api_code, field_mapping, response_mapping, mock_config, status
+)
+VALUES
+('42000000-0000-0000-0000-000000000001', 2, '40000000-0000-0000-0000-000000000001', '41000000-0000-0000-0000-000000000001',
+ 'FOSUN_DW12', 'mock_premium_trial_v1',
+ '{"plan_code":"packageCode","insured.age":"age","insured.gender":"gender","coverage.coverage_amount":"sumInsured","coverage.payment_period":"paymentPeriod","coverage.coverage_period":"coveragePeriod"}'::jsonb,
+ '{}'::jsonb,
+ '{"base_premium_by_plan":{"basic":500,"classic":700,"premium":950},"age_factor":[{"min":0,"max":17,"factor":0.8},{"min":18,"max":35,"factor":1.0}],"gender_factor":{"male":1.1,"female":1.0},"coverage_unit":500000,"coverage_factor_enabled":true}'::jsonb,
+ 'active'),
+('42000000-0000-0000-0000-000000000002', 6, '40000000-0000-0000-0000-000000000002', '41000000-0000-0000-0000-000000000002',
+ 'ZA_ZXES_2026', 'mock_premium_trial_v1',
+ '{"plan_code":"packageCode","insured.age":"age","insured.social_security":"hasSocialSecurity","coverage.deductible":"deductible","coverage.coverage_amount":"sumInsured"}'::jsonb,
+ '{}'::jsonb,
+ '{"base_premium_by_plan":{"standard":300,"plus":460},"age_factor":[{"min":0,"max":30,"factor":1.0},{"min":31,"max":50,"factor":1.6},{"min":51,"max":70,"factor":3.0}],"social_security_factor":{"yes":1.0,"no":1.3},"deductible_factor":{"0":1.5,"10000":1.0},"coverage_unit":1000000,"coverage_factor_enabled":true}'::jsonb,
+ 'active'),
+('42000000-0000-0000-0000-000000000003', 10, '40000000-0000-0000-0000-000000000003', '41000000-0000-0000-0000-000000000003',
+ 'CPCI_XMF6', 'mock_premium_trial_v1',
+ '{"plan_code":"packageCode","insured.age":"age","insured.occupation_class":"occupationClass","coverage.coverage_amount":"sumInsured"}'::jsonb,
+ '{}'::jsonb,
+ '{"base_premium_by_plan":{"basic":120,"classic":180,"premium":260},"age_factor":[{"min":18,"max":45,"factor":1.0},{"min":46,"max":65,"factor":1.4}],"occupation_factor":{"1-4":1.0,"5-6":1.8},"coverage_unit":500000,"coverage_factor_enabled":true}'::jsonb,
+ 'active')
+ON CONFLICT (id) DO UPDATE
+SET pricing_schema_id = EXCLUDED.pricing_schema_id,
+    adapter_id = EXCLUDED.adapter_id,
+    external_product_code = EXCLUDED.external_product_code,
+    api_code = EXCLUDED.api_code,
+    field_mapping = EXCLUDED.field_mapping,
+    response_mapping = EXCLUDED.response_mapping,
+    mock_config = EXCLUDED.mock_config,
+    status = EXCLUDED.status,
+    updated_at = CURRENT_TIMESTAMP;
+
 -- ==== V7__insurance_plans.sql ====
 CREATE TABLE IF NOT EXISTS insurance_plans (
     id UUID PRIMARY KEY,

@@ -24,6 +24,7 @@ import {
   getInsurancePlan,
   listChatThreads,
   renameChatThread,
+  saveInsurancePlan,
   streamChat,
 } from './api';
 import { formatCategoryLabel } from './categoryLabels';
@@ -36,6 +37,7 @@ interface AdvisorPageProps {
   onBack: () => void;
   onSessionExpired: () => void;
   onApplyProduct: (target: ApplyProductTarget) => void;
+  onOpenPlans: () => void;
 }
 
 interface ApplyProductTarget {
@@ -44,13 +46,14 @@ interface ApplyProductTarget {
   itemId: string;
 }
 
-export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct }: AdvisorPageProps) {
+export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct, onOpenPlans }: AdvisorPageProps) {
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [savingPlan, setSavingPlan] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingInterrupt, setPendingInterrupt] = useState<PlanInterrupt | null>(null);
@@ -207,7 +210,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     let ignore = false;
     async function refreshPlanItemStatuses() {
       try {
-        const plans = await Promise.all(planIds.map((planId) => getInsurancePlan(userId, planId)));
+        const plans = await Promise.all(planIds.map((planId) => getInsurancePlan(session.access_token, planId)));
         if (!ignore) setPlanItemStatuses(mergePlanItemStatuses(plans));
       } catch (reason) {
         if (ignore) return;
@@ -221,7 +224,7 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
     return () => {
       ignore = true;
     };
-  }, [onSessionExpired, planIdsKey, userId]);
+  }, [onSessionExpired, planIdsKey, session.access_token]);
 
   async function sendMessage() {
     const content = input.trim();
@@ -261,6 +264,29 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
       setMessages((current) => current.filter((item) => item.content !== ''));
     } finally {
       setSending(false);
+    }
+  }
+
+  async function saveRecommendedPlan() {
+    if (!pendingInterrupt || savingPlan || sending) return;
+    const recommendation = pendingInterrupt.plan;
+    const productIds = [...new Set(extractPlanItems(recommendation).map((item) => Number(productIdOf(item))))];
+    if (!productIds.length || productIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+      setError('这份推荐缺少有效的商品，无法保存。');
+      return;
+    }
+    const details = recommendation as Record<string, unknown>;
+    const name = textOf(details.plan_name ?? details.name ?? details.title).trim();
+    setSavingPlan(true);
+    setError(null);
+    try {
+      await saveInsurancePlan(session.access_token, { name: Array.from(name || '顾问推荐方案').slice(0, 120).join(''), productIds });
+      onOpenPlans();
+    } catch (reason) {
+      if (isUnauthorized(reason)) onSessionExpired();
+      else setError(reason instanceof Error ? reason.message : '保存推荐方案失败');
+    } finally {
+      setSavingPlan(false);
     }
   }
 
@@ -419,6 +445,8 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct 
                 interrupt={pendingInterrupt}
                 loading={sending}
                 onApprove={() => void submitDecision('approve')}
+                onSavePlan={() => void saveRecommendedPlan()}
+                savingPlan={savingPlan}
                 onReject={() => {
                   setRejectReason('');
                   setRejectReasonOpen(true);
@@ -510,6 +538,8 @@ interface PlanInterruptCardProps {
   interrupt: PlanInterrupt;
   loading: boolean;
   onApprove: () => void;
+  onSavePlan: () => void;
+  savingPlan: boolean;
   onReject: () => void;
   onApplyProduct: (target: ApplyProductTarget) => void;
   planItemStatuses: Record<string, ProductPlanStatus>;
@@ -947,6 +977,8 @@ function PlanInterruptCard({
   interrupt,
   loading,
   onApprove,
+  onSavePlan,
+  savingPlan,
   onReject,
   onApplyProduct,
   planItemStatuses,
@@ -1000,11 +1032,12 @@ function PlanInterruptCard({
         <pre>{JSON.stringify(interrupt.plan, null, 2)}</pre>
       )}
       <div className="plan-actions">
+        {items.length > 0 && <Button loading={savingPlan} disabled={loading} onClick={onSavePlan}>保存到我的保险</Button>}
         <Button
           type="primary"
           icon={<CheckCircleOutlined />}
           loading={loading}
-          disabled={!interrupt.action.includes('approve')}
+          disabled={savingPlan || !interrupt.action.includes('approve')}
           onClick={onApprove}
         >
           确认保存方案
@@ -1012,7 +1045,7 @@ function PlanInterruptCard({
         <Button
           danger
           icon={<StopOutlined />}
-          disabled={loading || !interrupt.action.includes('reject')}
+          disabled={loading || savingPlan || !interrupt.action.includes('reject')}
           onClick={onReject}
         >
           继续调整

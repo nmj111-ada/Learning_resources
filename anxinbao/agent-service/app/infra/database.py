@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import (
 from app.core.config import settings
 from app.core.logging import get_logger
 logger = get_logger(__name__)
-
+# 数据库初始化
 # 1. 数据库连接地址
 if not settings.db or not settings.db.url:
     raise RuntimeError("db.url未配置，初始化数据库失败！")

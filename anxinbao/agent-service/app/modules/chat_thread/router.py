@@ -10,6 +10,7 @@ from .service import ChatThreadService
 router = APIRouter(prefix="/api/v1/chat-threads", tags=["会话管理的接口"])
 
 
+# 定义函数，封装获取session
 def get_service(
     request: Request,
     session: AsyncSession = Depends(get_session),
@@ -21,8 +22,8 @@ def get_service(
 @router.post("", response_model=ChatThreadResponse)
 async def create_chat_thread(
     request: ChatThreadCreate,
-    user_id: Annotated[int, Header(alias="x-user-id")],
-    service: ChatThreadService = Depends(get_service),
+    user_id: Annotated[int, Header(alias="x-user-id")],  # 从请求头获取用户ID,不需要带默认值所以不能放最后
+    service: ChatThreadService = Depends(get_service),  # 注入依赖，Depends()声明来源
 ):
     """创建会话"""
 
@@ -62,7 +63,7 @@ async def rename(
     return await service.rename(user_id, thread_id, request.title)
 
 @router.get("/{thread_id}/messages", response_model=ChatHistoryResponse)
-async def rename(
+async def get_chat_history(
     thread_id: str,
     user_id: Annotated[int, Header(alias="x-user-id")],
     service: ChatThreadService = Depends(get_service),

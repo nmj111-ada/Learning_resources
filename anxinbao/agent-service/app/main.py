@@ -11,10 +11,12 @@ from app.agents.orchestrator import init_insurance_agent
 import uvicorn
 
 # 初始化日志系统
+# 日志配置
 configure_logging(settings.logging.level)
-
+# 获取日志记录器
 logger = get_logger(__name__)
 
+# 初始化生命周期钩子
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(f"【{settings.app.name}】应用启动中...")
@@ -40,6 +42,7 @@ async def lifespan(app: FastAPI):
         await close_checkpointer()
 
 
+# 初始化FastAPI
 app = FastAPI(
     title=settings.app.name,
     debug=settings.app.debug,
@@ -57,7 +60,7 @@ app.add_middleware(
 
 @app.get("/health", summary="健康检测接口")
 async def health_check() -> dict[str, str]:
-    logger.info("执行健康检查")
+    logger.info("健康监测接口正常使用")
     return {"status": "ok"}
 
 # 统一处理异常信息，发现是ChatThreadNotFound，返回对应的错误状态码和错误信息

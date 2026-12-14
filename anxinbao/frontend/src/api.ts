@@ -1,8 +1,16 @@
 import type {
+  AuthSession,
   ChatHistory,
   ChatThread,
   InsuranceCategory,
+  CustomerOrder,
+  InsurancePlan,
+  PlanOrderLink,
+  CustomerPolicy,
+  CustomerClaim,
   PlanInterrupt,
+  PremiumQuote,
+  PricingTemplate,
   Product,
 } from './types';
 
@@ -31,31 +39,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const error = await response.json().catch(() => null);
     throw new ApiError(error?.message ?? '请求失败，请稍后重试', response.status);
   }
-  return response.json() as Promise<T>;
-}
-
-async function authorizedBusinessRequest<T>(
-  path: string,
-  userId: number,
-  init?: RequestInit,
-): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-user-id': String(userId),
-      ...init?.headers,
-    },
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw new ApiError(error?.message ?? '璇锋眰澶辫触锛岃绋嶅悗閲嶈瘯', response.status);
-  }
   if (response.status === 204) {
     return undefined as T;
   }
   return response.json() as Promise<T>;
+}
+
+function authorizedBusinessRequest<T>(path: string, accessToken: string, init?: RequestInit): Promise<T> {
+  return request<T>(path, {
+    ...init,
+    headers: { ...init?.headers, Authorization: `Bearer ${accessToken}` },
+  });
 }
 
 async function agentRequest<T>(
@@ -81,6 +75,39 @@ async function agentRequest<T>(
   return response.json() as Promise<T>;
 }
 
+export interface LoginInput {
+  username: string;
+  password: string;
+}
+
+export interface RegisterInput extends LoginInput {
+  email: string;
+  displayName?: string;
+}
+
+export function login(input: LoginInput): Promise<AuthSession> {
+  return request('/auth/login', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function register(input: RegisterInput): Promise<AuthSession> {
+  return request('/auth/register', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function refreshSession(): Promise<AuthSession> {
+  return request('/auth/refresh', { method: 'POST' });
+}
+
+export function logoutSession(session: AuthSession): Promise<void> {
+  return request('/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  });
+}
+
+export function getProduct(id: number, signal?: AbortSignal): Promise<Product> {
+  return request<Product>(`/products/${id}`, { signal });
+}
+
 export function listProducts(
   category: InsuranceCategory | 'all',
   signal?: AbortSignal,
@@ -93,22 +120,10 @@ export function listProducts(
   return request<Product[]>(`/products${query ? `?${query}` : ''}`, { signal });
 }
 
-export function markPlanItemInsured(
-  userId: number,
-  planId: string,
-  itemId: string,
-): Promise<unknown> {
-  return authorizedBusinessRequest<unknown>(
-    `/insurance-plans/${encodeURIComponent(planId)}/items/${encodeURIComponent(itemId)}/insured`,
-    userId,
-    { method: 'PATCH' },
-  );
-}
-
-export function getInsurancePlan(userId: number, planId: string): Promise<unknown> {
-  return authorizedBusinessRequest<unknown>(
+export function getInsurancePlan(accessToken: string, planId: string): Promise<InsurancePlan> {
+  return authorizedBusinessRequest<InsurancePlan>(
     `/insurance-plans/${encodeURIComponent(planId)}`,
-    userId,
+    accessToken,
   );
 }
 
@@ -244,4 +259,57 @@ function parseJsonLike(data: string): unknown {
   } catch {
     return null;
   }
+}
+
+export function getPricingTemplate(productId: number, signal?: AbortSignal): Promise<PricingTemplate> {
+  return request(`/products/${productId}/pricing-template`, { signal });
+}
+
+export function createMockQuote(
+  productId: number,
+  schemaVersion: string,
+  answers: Record<string, string | number>,
+  accessToken?: string,
+): Promise<PremiumQuote> {
+  return request(`/products/${productId}/mock-quote`, {
+    method: 'POST',
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+    body: JSON.stringify({ schema_version: schemaVersion, answers }),
+  });
+}
+
+export function createCustomerOrder(accessToken: string, quoteId: string, plan?: PlanOrderLink) {
+  return authorizedBusinessRequest<CustomerOrder>('/orders', accessToken, {
+    method: 'POST', body: JSON.stringify({ quoteId, ...plan }),
+  });
+}
+
+export function listCustomerOrders(accessToken: string) {
+  return authorizedBusinessRequest<CustomerOrder[]>('/orders', accessToken);
+}
+
+export function cancelCustomerOrder(accessToken: string, id: string) {
+  return authorizedBusinessRequest<CustomerOrder>(`/orders/${id}/cancel`, accessToken, { method: 'PATCH' });
+}
+
+export function payCustomerOrder(accessToken: string, id: string) {
+  return authorizedBusinessRequest<CustomerPolicy>(`/orders/${id}/mock-payment`, accessToken, { method: 'POST' });
+}
+
+export function listCustomerPolicies(accessToken: string) {
+  return authorizedBusinessRequest<CustomerPolicy[]>('/policies', accessToken);
+}
+
+export function listCustomerClaims(accessToken: string) {
+  return authorizedBusinessRequest<CustomerClaim[]>('/claims', accessToken);
+}
+
+export function listInsurancePlans(accessToken: string) {
+  return authorizedBusinessRequest<InsurancePlan[]>('/insurance-plans', accessToken);
+}
+
+export function saveInsurancePlan(accessToken: string, input: { name: string; productIds: number[] }) {
+  return authorizedBusinessRequest<InsurancePlan>('/insurance-plans', accessToken, {
+    method: 'POST', body: JSON.stringify(input),
+  });
 }

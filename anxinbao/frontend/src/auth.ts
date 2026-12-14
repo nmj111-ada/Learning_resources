@@ -1,30 +1,16 @@
+import { refreshSession } from './api';
 import type { AuthSession } from './types';
 
-const STORAGE_KEY = 'insurance-mall-auth-v2';
-
-export const DEFAULT_SESSION: AuthSession = {
-  user: {
-    id: 1,
-    username: 'demo',
-    email: 'demo@example.com',
-    displayName: '演示用户',
-  },
-};
-
-export function readSession(): AuthSession | null {
-  try {
-    const value = window.localStorage.getItem(STORAGE_KEY);
-    return value ? (JSON.parse(value) as AuthSession) : null;
-  } catch {
-    window.localStorage.removeItem(STORAGE_KEY);
-    return null;
-  }
+export function withSessionLock<T>(action: () => Promise<T>): Promise<T> {
+  // 同一个浏览器的多个标签页共用 Cookie，依次刷新，避免拿到同一枚旧令牌。
+  return navigator.locks ? navigator.locks.request('anxinbao-session', action) : action();
 }
 
-export function saveSession(session: AuthSession): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-}
+let pendingRefresh: Promise<AuthSession> | undefined;
 
-export function clearSession(): void {
-  window.localStorage.removeItem(STORAGE_KEY);
+export function restoreSession(): Promise<AuthSession> {
+  pendingRefresh ??= withSessionLock(refreshSession).finally(() => {
+    pendingRefresh = undefined;
+  });
+  return pendingRefresh;
 }

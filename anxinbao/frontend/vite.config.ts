@@ -11,8 +11,18 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        // 商品列表交给 Java，支持 ?category=medical 这样的分类参数
-        '^/api/v1/products(\\?|$)': {
+        '/api/v1/auth/': {
+          target: 'http://127.0.0.1:18082',
+          changeOrigin: true,
+        },
+
+        // 商品列表、数字 ID 详情和试算交给 Java，顾问的 candidates 接口走 Python。
+        '^/api/v1/products(?:/[0-9]+(?:/(?:pricing-template|mock-quote))?)?(?:\\?|$)': {
+          target: 'http://127.0.0.1:18082',
+          changeOrigin: true,
+        },
+
+        '^/api/v1/(?:insurance-plans|orders|policies|claims)(?:[/?]|$)': {
           target: 'http://127.0.0.1:18082',
           changeOrigin: true,
         },
