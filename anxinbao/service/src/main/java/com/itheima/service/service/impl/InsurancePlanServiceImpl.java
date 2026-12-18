@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -30,10 +31,15 @@ public class InsurancePlanServiceImpl implements InsurancePlanService {
                 || products.size() > 30 || products.contains(null) || products.stream().distinct().count() != products.size()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请填写方案名称并选择 1 至 30 款不同商品");
         }
+        Map<Long, String> reasons = input.reasons() == null ? Map.of() : input.reasons();
+        if (!products.containsAll(reasons.keySet())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "推荐理由必须对应方案内的商品");
+        }
         UUID id = UUID.randomUUID();
-        mapper.insertPlan(userId, id, name);
+        mapper.insertPlan(userId, id, name, recommendationText(input.summary()));
         for (int index = 0; index < products.size(); index++) {
-            if (mapper.insertActiveItem(id, products.get(index), index + 1) != 1) {
+            long productId = products.get(index);
+            if (mapper.insertActiveItem(id, productId, index + 1, recommendationText(reasons.get(productId))) != 1) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "方案中有商品已下架或不存在");
             }
         }
@@ -53,6 +59,16 @@ public class InsurancePlanServiceImpl implements InsurancePlanService {
     public InsurancePlan getPlan(long userId, UUID planId) {
         return mapper.findOwnedPlans(userId, planId).stream().findFirst().map(this::withItems)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到保险方案"));
+    }
+
+    /** 限制来自顾问的文本长度。手动方案可以省略摘要和推荐理由。 */
+    private static String recommendationText(String value) {
+        if (value == null || value.isBlank()) return null;
+        String text = value.strip();
+        if (text.indexOf(0) >= 0 || text.codePointCount(0, text.length()) > 2000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "方案摘要或推荐理由格式有误，最多 2000 字");
+        }
+        return text;
     }
 
     /** 补齐方案项，供详情和顾问卡片共用。 */

@@ -68,7 +68,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    public IssuedSession login(String username, String password) {
+    public IssuedSession login(String username, String password, boolean adminLogin) {
         String name = trim(username);
         if (name.isEmpty() || name.length() > 80 || password == null || password.isEmpty() || exceedsBcryptLimit(password)) {
             throw invalidCredentials();
@@ -78,6 +78,9 @@ public class AuthServiceImpl implements AuthService {
         boolean hasHash = account != null && BCRYPT.matcher(account.passwordHash()).matches();
         if (!passwords.matches(password, hasHash ? account.passwordHash() : dummyHash) || !hasHash) {
             throw invalidCredentials();
+        }
+        if (adminLogin && !"admin".equals(account.user().role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该账号没有管理员权限");
         }
         return issue(account.user());
     }
@@ -102,6 +105,16 @@ public class AuthServiceImpl implements AuthService {
             throw unauthorized();
         }
         return sessions.findByAccessHash(accessHash).orElseThrow(AuthServiceImpl::unauthorized);
+    }
+
+    /** 每次管理请求重新校验角色，取消管理员权限后现有会话也会失去管理权限。 */
+    @Override
+    public User requireAdmin(String accessToken) {
+        User user = currentUser(accessToken);
+        if (!"admin".equals(user.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "需要管理员权限");
+        }
+        return user;
     }
 
     @Override

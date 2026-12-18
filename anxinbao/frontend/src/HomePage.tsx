@@ -26,7 +26,7 @@ const CATEGORY_OPTIONS: Array<{ label: string; value: CategoryFilter }> = [
 interface HomePageProps {
   session: AuthSession | null;
   initialAuthOpen?: boolean;
-  onAuthenticated: (session: AuthSession) => void;
+  onAuthenticated: (session: AuthSession, adminLogin: boolean) => void;
   onLogout: () => void;
   onConsult: () => void;
   onCustomerBusiness: () => void;
@@ -115,10 +115,10 @@ export function HomePage({
     openAuth(true);
   }
 
-  function authenticated(nextSession: AuthSession) {
-    onAuthenticated(nextSession);
+  function authenticated(nextSession: AuthSession, adminLogin: boolean) {
+    onAuthenticated(nextSession, adminLogin);
     setAuthOpen(false);
-    if (consultAfterLogin) onConsult();
+    if (consultAfterLogin && !adminLogin) onConsult();
     setConsultAfterLogin(false);
   }
 
@@ -138,6 +138,7 @@ export function HomePage({
             {session ? (
               <>
                 <span className="user-name">{session.user.displayName || session.user.username}</span>
+                {session.user.role === 'admin' && <Button type="text" href="/admin">管理后台</Button>}
                 <Button type="text" onClick={onCustomerBusiness}>我的保险</Button>
                 <Button type="text" onClick={onLogout}>退出</Button>
               </>

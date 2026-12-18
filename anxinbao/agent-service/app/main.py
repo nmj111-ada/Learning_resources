@@ -22,11 +22,11 @@ async def lifespan(app: FastAPI):
     logger.info(f"【{settings.app.name}】应用启动中...")
     from app.infra.database import check_database, close_database
     from app.infra.checkpointer import init_checkpointer, close_checkpointer
-    from app.rag import close_rag
 
     try:
         # 1.初始化数据库连接池
         await check_database()
+        await prepare_schema()
         # 2.初始化Checkpointer
         checkpointer = await init_checkpointer()
         # 3.初始化Agent,并将其保存在FastAPI的全局State中，一切进入FastAPI的请求都共享这个State
@@ -34,8 +34,6 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         logger.info("应用关闭中... ")
-        # 4.关闭rag
-        close_rag()
         # 5.关闭数据库连接池
         await close_database()
         # 6.关闭Checkpointer连接池
@@ -81,6 +79,8 @@ from app.modules.chat.router import router as chat_router
 app.include_router(chat_router)
 app.include_router(chat_thread_router)
 app.include_router(product_router)
+from app.rag.admin import router as knowledge_router, prepare_schema
+app.include_router(knowledge_router)
 
 if __name__ == "__main__":
     import sys

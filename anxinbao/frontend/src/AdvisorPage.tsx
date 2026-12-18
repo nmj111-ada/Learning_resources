@@ -270,7 +270,8 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct,
   async function saveRecommendedPlan() {
     if (!pendingInterrupt || savingPlan || sending) return;
     const recommendation = pendingInterrupt.plan;
-    const productIds = [...new Set(extractPlanItems(recommendation).map((item) => Number(productIdOf(item))))];
+    const items = extractPlanItems(recommendation);
+    const productIds = [...new Set(items.map((item) => Number(productIdOf(item))))];
     if (!productIds.length || productIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
       setError('这份推荐缺少有效的商品，无法保存。');
       return;
@@ -280,7 +281,16 @@ export function AdvisorPage({ session, onBack, onSessionExpired, onApplyProduct,
     setSavingPlan(true);
     setError(null);
     try {
-      await saveInsurancePlan(session.access_token, { name: Array.from(name || '顾问推荐方案').slice(0, 120).join(''), productIds });
+      const summary = boundedRecommendationText(details.summary ?? details.budget_note ?? details.recommendation_reason);
+      const reasons: Record<number, string> = {};
+      for (const item of items) {
+        const id = Number(productIdOf(item));
+        const reason = boundedRecommendationText(item.recommendation_reason ?? item.reason);
+        if (reason && !reasons[id]) reasons[id] = reason;
+      }
+      await saveInsurancePlan(session.access_token, {
+        name: Array.from(name || '顾问推荐方案').slice(0, 120).join(''), productIds, summary, reasons,
+      });
       onOpenPlans();
     } catch (reason) {
       if (isUnauthorized(reason)) onSessionExpired();
@@ -1190,6 +1200,11 @@ function extractPlanItems(plan: unknown): Array<Record<string, unknown>> {
         Boolean(item) && typeof item === 'object',
       )
     : [];
+}
+
+function boundedRecommendationText(value: unknown) {
+  if (typeof value !== 'string') return undefined;
+  return Array.from(value.replace(/\u0000/g, '').trim()).slice(0, 2000).join('') || undefined;
 }
 
 function textOf(value: unknown): string {

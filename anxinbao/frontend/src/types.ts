@@ -20,6 +20,7 @@ export interface UserSummary {
   username: string;
   email: string;
   displayName: string | null;
+  role: 'user' | 'admin';
 }
 
 export interface AuthSession {
@@ -178,5 +179,6 @@ export interface InsurancePlan {
   id: string;
   plan_name: string;
   status: 'uninsured' | 'applying' | 'insured';
-  items: { id: string; product_id: number; status: 'uninsured' | 'insured' }[];
+  summary: string | null;
+  items: { id: string; product_id: number; recommendation_reason: string | null; status: 'uninsured' | 'insured' }[];
 }

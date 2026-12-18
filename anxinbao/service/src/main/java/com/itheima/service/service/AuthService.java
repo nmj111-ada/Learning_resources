@@ -13,7 +13,10 @@ public interface AuthService {
     IssuedSession register(String username, String email, String password, String displayName);
 
     /** 校验启用账号的用户名和密码，通过后签发登录会话。 */
-    IssuedSession login(String username, String password);
+    IssuedSession login(String username, String password, boolean adminLogin);
+
+    /** 校验当前会话是否有管理员权限，并返回管理员信息。 */
+    User requireAdmin(String accessToken);
 
     /** 使用有效的刷新令牌换发访问令牌和刷新令牌，旧令牌随即失效。 */
     IssuedSession refresh(String oldRefreshToken);

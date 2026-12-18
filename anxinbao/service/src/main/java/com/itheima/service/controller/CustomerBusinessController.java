@@ -6,11 +6,14 @@ import com.itheima.service.pojo.CustomerBusiness.OrderInput;
 import com.itheima.service.pojo.CustomerBusiness.Policy;
 import com.itheima.service.service.AuthService;
 import com.itheima.service.service.CustomerBusinessService;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -64,6 +67,25 @@ public class CustomerBusinessController {
     @GetMapping("/claims")
     public List<Claim> listClaims(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String header) {
         return business.listClaims(userId(header));
+    }
+
+    @GetMapping("/claims/application-form")
+    public ResponseEntity<byte[]> downloadClaimForm() {
+        String form = "\uFEFF" + """
+                安心保演示理赔申请表
+                本表仅用于演示，请使用虚构资料。
+
+                保单号：
+                联系称呼：
+                出险日期：
+                事件经过：
+                申请金额：
+                附件清单：
+                """;
+        return ResponseEntity.ok().contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("安心保演示理赔申请表.txt", StandardCharsets.UTF_8).build().toString())
+                .body(form.getBytes(StandardCharsets.UTF_8));
     }
 
     @GetMapping("/claims/{id}")

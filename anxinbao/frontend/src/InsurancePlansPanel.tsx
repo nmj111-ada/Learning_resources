@@ -64,12 +64,14 @@ export function InsurancePlansPanel({ token, onApply, onSessionExpired }: {
       </Card>
       {plans.map((plan) => (
         <Card key={plan.id} size="small" title={plan.plan_name} extra={<Tag>{statuses[plan.status]}</Tag>}>
+          {plan.summary && <p>{plan.summary}</p>}
           <Space direction="vertical">
             {plan.items.map((item) => (
               <Space key={item.id} wrap>
                 <span>{products.find((product) => product.id === item.product_id)?.name ?? `商品 ${item.product_id}`}</span>
                 <Tag>{statuses[item.status]}</Tag>
                 {item.status === 'uninsured' && <Button onClick={() => onApply({ planId: plan.id, itemId: item.id })}>去试算</Button>}
+                {item.recommendation_reason && <span>{item.recommendation_reason}</span>}
               </Space>
             ))}
           </Space>

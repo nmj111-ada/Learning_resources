@@ -12,7 +12,7 @@ public class UserMapper {
 
     private static final RowMapper<User> USER_ROW = (row, number) -> new User(
             row.getLong("id"), row.getString("username"),
-            row.getString("email"), row.getString("display_name"));
+            row.getString("email"), row.getString("display_name"), row.getString("role"));
 
     private final JdbcClient jdbc;
 
@@ -22,7 +22,7 @@ public class UserMapper {
 
     public Optional<Credentials> findActiveByUsername(String username) {
         return jdbc.sql("""
-                SELECT id, username, email, display_name, password_hash
+                SELECT id, username, email, display_name, role, password_hash
                 FROM users WHERE username = :username AND status = 'active'
                 """)
                 .param("username", username)
@@ -36,7 +36,7 @@ public class UserMapper {
                 INSERT INTO users (username, email, display_name, password_hash)
                 VALUES (:username, :email, :displayName, :passwordHash)
                 ON CONFLICT DO NOTHING
-                RETURNING id, username, email, display_name
+                RETURNING id, username, email, display_name, role
                 """)
                 .param("username", username)
                 .param("email", email)

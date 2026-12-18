@@ -12,7 +12,7 @@ public class AuthSessionMapper {
 
     private static final RowMapper<User> USER_ROW = (row, number) -> new User(
             row.getLong("id"), row.getString("username"),
-            row.getString("email"), row.getString("display_name"));
+            row.getString("email"), row.getString("display_name"), row.getString("role"));
 
     private final JdbcClient jdbc;
 
@@ -42,7 +42,7 @@ public class AuthSessionMapper {
                 FROM users AS account
                 WHERE session.user_id = account.id AND account.status = 'active'
                   AND session.refresh_hash = :oldRefreshHash AND session.refresh_until > CURRENT_TIMESTAMP
-                RETURNING account.id, account.username, account.email, account.display_name
+                RETURNING account.id, account.username, account.email, account.display_name, account.role
                 """)
                 .param("accessHash", accessHash)
                 .param("refreshHash", refreshHash)
@@ -53,7 +53,7 @@ public class AuthSessionMapper {
 
     public Optional<User> findByAccessHash(String accessHash) {
         return jdbc.sql("""
-                SELECT account.id, account.username, account.email, account.display_name
+                SELECT account.id, account.username, account.email, account.display_name, account.role
                 FROM auth_sessions AS session JOIN users AS account ON account.id = session.user_id
                 WHERE session.access_hash = :accessHash AND session.access_until > CURRENT_TIMESTAMP
                   AND account.status = 'active'

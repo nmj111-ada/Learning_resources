@@ -1,6 +1,7 @@
 import { message } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 
+import { AdminPage } from './AdminPage';
 import { AdvisorPage } from './AdvisorPage';
 import { ApplicationPage } from './ApplicationPage';
 import { ApiError, logoutSession } from './api';
@@ -73,8 +74,9 @@ export default function App() {
     };
   }, [session, loggingOut]);
 
-  function authenticated(nextSession: AuthSession) {
+  function authenticated(nextSession: AuthSession, adminLogin: boolean) {
     setSession(nextSession);
+    if (adminLogin) navigate('/admin');
   }
 
   async function logout() {
@@ -97,6 +99,9 @@ export default function App() {
   }, []);
 
   if (restoring) return <p role="status">正在恢复会话…</p>;
+
+  if (path === '/admin') return <>{toastHolder}<AdminPage session={session} onAuthenticated={authenticated}
+    onBack={() => navigate('/')} onLogout={logout} onSessionExpired={() => setSession(null)} /></>;
 
   if (path === '/my-insurance' && session) {
     return <CustomerBusinessPage session={session} onBack={() => navigate('/')}

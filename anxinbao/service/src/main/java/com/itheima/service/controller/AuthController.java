@@ -41,7 +41,12 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@RequestBody Login input, HttpServletRequest request) {
-        return sessionResponse(auth.login(input.username(), input.password()), request);
+        return sessionResponse(auth.login(input.username(), input.password(), false), request);
+    }
+
+    @PostMapping("/admin-login")
+    public ResponseEntity<AuthResponse> adminLogin(@RequestBody Login input, HttpServletRequest request) {
+        return sessionResponse(auth.login(input.username(), input.password(), true), request);
     }
 
     @PostMapping("/refresh")

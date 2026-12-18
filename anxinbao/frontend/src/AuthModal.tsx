@@ -1,5 +1,5 @@
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Alert, Button, Form, Input, Modal } from 'antd';
+import { Alert, Button, Form, Input, Modal, Segmented } from 'antd';
 import { useState } from 'react';
 
 import { login, register } from './api';
@@ -8,7 +8,7 @@ import type { AuthSession } from './types';
 interface AuthModalProps {
   open: boolean;
   onCancel: () => void;
-  onSuccess: (session: AuthSession) => void;
+  onSuccess: (session: AuthSession, adminLogin: boolean) => void;
 }
 
 interface AuthFormValues {
@@ -18,10 +18,12 @@ interface AuthFormValues {
   displayName?: string;
 }
 
-function AuthForm({ onSuccess, onSubmitting }: {
+export function AuthForm({ onSuccess, onSubmitting, adminOnly = false }: {
   onSuccess: AuthModalProps['onSuccess'];
   onSubmitting: (submitting: boolean) => void;
+  adminOnly?: boolean;
 }) {
+  const [admin, setAdmin] = useState(adminOnly);
   const [registering, setRegistering] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,8 +34,8 @@ function AuthForm({ onSuccess, onSubmitting }: {
     onSubmitting(true);
     setError(null);
     try {
-      const session = registering ? await register({ ...values, email: values.email ?? '' }) : await login(values);
-      onSuccess(session);
+      const session = registering ? await register({ ...values, email: values.email ?? '' }) : await login(values, admin);
+      onSuccess(session, admin);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : `${action}失败，请重试`);
     } finally {
@@ -46,7 +48,8 @@ function AuthForm({ onSuccess, onSubmitting }: {
     <>
       <div className="auth-modal__header">
         <h2>欢迎来到安心保</h2>
-        <p>登录后可使用智能顾问服务</p>
+        {!adminOnly && <Segmented options={['普通登录', '管理员登录']} value={admin ? '管理员登录' : '普通登录'}
+          disabled={submitting} onChange={(mode) => { setAdmin(mode === '管理员登录'); setRegistering(false); setError(null); }} />}
       </div>
       {error && <Alert className="auth-modal__alert" type="error" showIcon message={error} />}
       <Form<AuthFormValues>
@@ -87,12 +90,12 @@ function AuthForm({ onSuccess, onSubmitting }: {
         <button className="auth-submit" type="submit" disabled={submitting}>
           {submitting ? `${action}中…` : action}
         </button>
-        <Button type="link" block onClick={() => {
+        {!admin && <Button type="link" block onClick={() => {
           setError(null);
           setRegistering(!registering);
         }}>
           {registering ? '已有账号，去登录' : '没有账号，去注册'}
-        </Button>
+        </Button>}
       </Form>
     </>
   );

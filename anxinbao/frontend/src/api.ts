@@ -45,7 +45,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function authorizedBusinessRequest<T>(path: string, accessToken: string, init?: RequestInit): Promise<T> {
+export function authorizedBusinessRequest<T>(path: string, accessToken: string, init?: RequestInit): Promise<T> {
   return request<T>(path, {
     ...init,
     headers: { ...init?.headers, Authorization: `Bearer ${accessToken}` },
@@ -85,8 +85,8 @@ export interface RegisterInput extends LoginInput {
   displayName?: string;
 }
 
-export function login(input: LoginInput): Promise<AuthSession> {
-  return request('/auth/login', { method: 'POST', body: JSON.stringify(input) });
+export function login(input: LoginInput, admin = false): Promise<AuthSession> {
+  return request(admin ? '/auth/admin-login' : '/auth/login', { method: 'POST', body: JSON.stringify(input) });
 }
 
 export function register(input: RegisterInput): Promise<AuthSession> {
@@ -308,7 +308,7 @@ export function listInsurancePlans(accessToken: string) {
   return authorizedBusinessRequest<InsurancePlan[]>('/insurance-plans', accessToken);
 }
 
-export function saveInsurancePlan(accessToken: string, input: { name: string; productIds: number[] }) {
+export function saveInsurancePlan(accessToken: string, input: { name: string; productIds: number[]; summary?: string; reasons?: Record<number, string> }) {
   return authorizedBusinessRequest<InsurancePlan>('/insurance-plans', accessToken, {
     method: 'POST', body: JSON.stringify(input),
   });

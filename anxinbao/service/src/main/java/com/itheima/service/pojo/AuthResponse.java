@@ -9,6 +9,6 @@ public record AuthResponse(
         @JsonProperty("expires_in") long expiresIn,
         User user
 ) {
-    public record User(long id, String username, String email, String displayName) {
+    public record User(long id, String username, String email, String displayName, String role) {
     }
 }

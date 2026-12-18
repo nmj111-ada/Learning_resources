@@ -16,17 +16,18 @@ public class InsurancePlanMapper {
         this.jdbc = jdbc;
     }
 
-    public void insertPlan(long userId, UUID id, String name) {
-        jdbc.sql("INSERT INTO insurance_plans(id, user_id, plan_name) VALUES (:id, :userId, :name)")
-                .param("id", id).param("userId", userId).param("name", name).update();
+    public void insertPlan(long userId, UUID id, String name, String summary) {
+        jdbc.sql("INSERT INTO insurance_plans(id, user_id, plan_name, summary) VALUES (:id, :userId, :name, :summary)")
+                .param("id", id).param("userId", userId).param("name", name)
+                .param("summary", summary, java.sql.Types.VARCHAR).update();
     }
 
-    public int insertActiveItem(UUID planId, long productId, int priority) {
+    public int insertActiveItem(UUID planId, long productId, int priority, String reason) {
         return jdbc.sql("""
-                INSERT INTO insurance_plan_items(id, plan_id, product_id, priority)
-                SELECT :id, :planId, id, :priority FROM products WHERE id = :productId AND status = 'active'
+                INSERT INTO insurance_plan_items(id, plan_id, product_id, priority, recommendation_reason)
+                SELECT :id, :planId, id, :priority, :reason FROM products WHERE id = :productId AND status = 'active'
                 """).param("id", UUID.randomUUID()).param("planId", planId).param("productId", productId)
-                .param("priority", priority).update();
+                .param("priority", priority).param("reason", reason, java.sql.Types.VARCHAR).update();
     }
 
     public List<InsurancePlan> findOwnedPlans(long userId, UUID planId) {

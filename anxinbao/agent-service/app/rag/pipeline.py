@@ -30,7 +30,7 @@ MARKDOWN_OPTIMIZATION_PROMPT = """
 
 class RAGPipeline:
 
-    def __init__(self, vector_store: Milvus) -> None:
+    def __init__(self, vector_store: Milvus | None) -> None:
         self._vector_store = vector_store
 
         # 1.初始化文档解析工具
@@ -66,7 +66,7 @@ class RAGPipeline:
         markdown = self._parse_and_optimize(product.clause_name)
 
         # 2.切分父块和子块
-        parent_chunks, child_chunks = self._chunk(markdown, product)
+        parent_chunks, child_chunks = self.chunk(markdown, product)
 
         # 3.子块存入Milvus
         self._save_child_chunks(product.id, child_chunks)
@@ -77,6 +77,10 @@ class RAGPipeline:
     def _parse_and_optimize(self, clause_name: str) -> str:
         # 1.使用MinerU解析PDF
         file_path = Path(APP_ROOT / "data" / "raw" / "kb" / clause_name)
+        return self.parse_file(file_path)
+
+    def parse_file(self, file_path: Path) -> str:
+        """复用课程链路解析指定的 PDF 并整理 Markdown。"""
         result = self._mineru.extract(str(file_path))
 
         # 2.使用大模型优化Markdown
@@ -86,9 +90,11 @@ class RAGPipeline:
                 {"role": "user", "content": result.markdown},
             ]
         )
+        if not isinstance(response.content, str) or not response.content.strip():
+            raise ValueError("Markdown output is empty")
         return response.content
 
-    def _chunk(
+    def chunk(
         self,
         markdown: str,
         product: Product,
@@ -146,9 +152,7 @@ class RAGPipeline:
         async with AsyncSessionFactory() as session:
             async with session.begin():
                 repository = ParentChunkRepository(session)
-                # 删除旧父块
-                await repository.delete_by_product(product_id)
-                # 添加新父块
+                # 历史父块可能仍被独立发布集合引用，保留父块以支持在途检索。
                 repository.add_all(parent_chunks)
 
     def close(self):

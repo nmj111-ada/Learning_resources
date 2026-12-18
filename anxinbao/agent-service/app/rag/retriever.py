@@ -1,5 +1,6 @@
-from langchain_milvus import Milvus
+from asyncio import to_thread
 from pymilvus import Function, FunctionType
+from sqlalchemy import text
 
 from app.infra.database import AsyncSessionFactory
 from .repository import ParentChunkRepository
@@ -22,18 +23,24 @@ def create_cross_encoder_ranker(query: str):
 
 class ParentChunkRetriever:
 
-    def __init__(self, vector_store: Milvus):
-        self._vector_store = vector_store
-
     async def retrieve(self, query: str, k: int, product_id: int):
-        # 1.混合检索，召回子块 list[Document]
-        child_chunks = await self._vector_store.asimilarity_search(
-            query,
-            k=k,  # 返回得分最高的K条
-            fetch_k=10,  # 初筛时返回的文档的数量
-            expr=f"product_id == {product_id}",
-            reranker=create_cross_encoder_ranker(query)
-        )
+        from app.rag import open_vector_store
+
+        async with AsyncSessionFactory() as session:
+            version = await session.scalar(text(
+                "SELECT collection FROM knowledge_releases WHERE product_id = :product_id"
+            ), {"product_id": product_id})
+        def search():
+            store = open_vector_store(version or "insurance_collection")
+            try:
+                return store.similarity_search(
+                    query, k=k, fetch_k=10, expr=f"product_id == {product_id}",
+                    reranker=create_cross_encoder_ranker(query),
+                )
+            finally:
+                store.client.close()
+
+        child_chunks = await to_thread(search)
 
         # 2.从子块中拿到parent_id，并且去重
         parent_ids = list(
@@ -60,8 +67,8 @@ class ParentChunkRetriever:
 
         # 4.2.遍历parent_ids，逐一找到parent，放到列表中
         parent_chunks = [
-            parent_id_dict.get(id)
-            for id in parent_ids
+            parent_id_dict[parent_id]
+            for parent_id in parent_ids if parent_id in parent_id_dict
         ]
 
         return parent_chunks
