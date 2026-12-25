@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from langchain.tools import tool
 from fastapi.encoders import jsonable_encoder
+from sqlalchemy import select
 
 from app.infra.database import AsyncSessionFactory
 from app.modules.product.models import Product
@@ -63,3 +64,22 @@ async def retrieve_insurance_clause(
     ]
 
     return results
+
+@tool
+async def prepare_recommended_plan(name: str, product_ids: list[int], summary: str):
+    """用户要求推荐方案且已确定产品时，生成可由用户主动保存的方案卡片。
+
+    product_ids 必须来自本轮查询到的商品，最多十个。name 是方案名称，summary 是简短推荐说明。
+    """
+    ids = list(dict.fromkeys(product_ids))
+    if not 1 <= len(ids) <= 10:
+        return {"error": "方案需要包含一至十个有效商品"}
+    async with AsyncSessionFactory() as session:
+        products = (await session.scalars(select(Product).where(Product.id.in_(ids), Product.status == "active"))).all()
+    product_by_id = {product.id: product for product in products}
+    if len(product_by_id) != len(ids):
+        return {"error": "请重新查询并选择已上架商品"}
+    return {"plan": {"name": name.strip()[:120] or "顾问推荐方案", "summary": summary.strip()[:2000],
+                     "items": [{"product_id": item, "name": product_by_id[item].name,
+                                "category": product_by_id[item].category} for item in ids]},
+            "confirm_info": "可将这份顾问推荐添加到我的保险", "action": []}

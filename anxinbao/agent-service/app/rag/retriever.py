@@ -3,6 +3,7 @@ from pymilvus import Function, FunctionType
 from pymilvus.exceptions import MilvusException
 
 from app.core.logging import get_logger
+from app.core.runtime import DEFAULT_RERANK, active_runtime
 from sqlalchemy import text
 
 from app.infra.database import AsyncSessionFactory
@@ -11,7 +12,7 @@ from .repository import ParentChunkRepository
 logger = get_logger(__name__)
 
 
-def create_cross_encoder_ranker(query: str):
+def create_cross_encoder_ranker(query: str, model: str = DEFAULT_RERANK):
     return Function(
         name="dashscope_semantic_ranker",  # ranker名词，唯一即可
         input_field_names=["text"],  # 原始文档字段
@@ -19,7 +20,7 @@ def create_cross_encoder_ranker(query: str):
         params={
             "reranker": "model",  # rerank类型，基于模型rerank，也就是cross-encoder
             "provider": "ali",  # rerank模型提供者
-            "model_name": "gte-rerank-v2",  # rerank模型名称
+            "model_name": model,  # rerank模型名称
             "queries": [query],  # 查询条件
             "max_client_batch_size": 5,  # 向模型发送请求时的批处理限制
         },
@@ -31,12 +32,15 @@ class ParentChunkRetriever:
     async def retrieve(self, query: str, k: int, product_id: int):
         from app.rag import open_vector_store
 
+        _, config = await active_runtime()
         async with AsyncSessionFactory() as session:
-            version = await session.scalar(text(
-                "SELECT collection FROM knowledge_releases WHERE product_id = :product_id"
-            ), {"product_id": product_id})
+            release = (await session.execute(text(
+                "SELECT collection, embedding_model FROM knowledge_releases WHERE product_id = :product_id"
+            ), {"product_id": product_id})).first()
+
         def search_with(reranker=None):
-            store = open_vector_store(version or "insurance_collection")
+            store = open_vector_store(release.collection if release else "insurance_collection",
+                                      release.embedding_model if release else None)
             try:
                 return store.similarity_search(
                     query, k=k, fetch_k=max(10, k), expr=f"product_id == {product_id}", reranker=reranker,
@@ -45,8 +49,10 @@ class ParentChunkRetriever:
                 store.client.close()
 
         def search():
+            if not config.rerank_model:
+                return search_with()
             try:
-                return search_with(create_cross_encoder_ranker(query))
+                return search_with(create_cross_encoder_ranker(query, config.rerank_model))
             except MilvusException as failure:
                 message = str(failure).lower()
                 # 精排凭证失效时，用新的查询对象退回基础混合排序。

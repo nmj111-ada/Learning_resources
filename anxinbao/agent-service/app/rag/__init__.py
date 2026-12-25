@@ -1,17 +1,19 @@
+from functools import lru_cache
+
 from langchain_ollama import OllamaEmbeddings
 from langchain_milvus import Milvus, BM25BuiltInFunction
 from app.core.config import settings
+from app.core.runtime import DEFAULT_EMBEDDING
 from app.rag.retriever import ParentChunkRetriever
 
 # 1.初始化向量模型
-embeddings = OllamaEmbeddings(
-    model="qwen3-embedding:0.6b",  # 性价比高的模型
-    dimensions=1024  # 可选：减少维度以节省存储
-)
+@lru_cache(maxsize=8)
+def embedding_for(model: str) -> OllamaEmbeddings:
+    return OllamaEmbeddings(model=model, dimensions=1024)
 
-def open_vector_store(collection: str) -> Milvus:
+def open_vector_store(collection: str, embedding_model: str | None = None) -> Milvus:
     return Milvus(
-        embedding_function=embeddings,
+        embedding_function=embedding_for(embedding_model or DEFAULT_EMBEDDING),
         collection_name=collection,
         builtin_function=BM25BuiltInFunction(analyzer_params={"type": "chinese"}),
         vector_field=["dense", "sparse"],

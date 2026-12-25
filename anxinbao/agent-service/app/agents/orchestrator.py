@@ -3,6 +3,8 @@ from langgraph.constants import START, END
 from langgraph.graph import StateGraph
 from langgraph.types import Command
 
+from app.core.runtime import RuntimeSettings
+
 from .schemas import InsuranceAgentState, Intent
 from .intent_router import router
 from .chitchat import init_chitchat_agent
@@ -64,7 +66,10 @@ def find_previous_ai_message(messages: list[BaseMessage]) -> str:
 
 # 1.3.理赔咨询节点
 def claim_node(state: InsuranceAgentState):
-    return {"messages": [AIMessage("理赔咨询功能尚未完成~")]}
+    return {"messages": [AIMessage(
+        "你可以在「我的保险 → 理赔」查看演示流程，也可以直接[下载演示理赔申请表](/api/v1/claims/application-form)。"
+        "请用虚构信息填写演示表。具体理赔责任和材料以对应保单及保险公司要求为准。"
+    )]}
 
 # 1.4.闲聊节点
 # def chitchat_node(state: InsuranceAgentState):
@@ -79,13 +84,13 @@ def fallback_node(state: InsuranceAgentState):
     return {"messages": [AIMessage("无法识别您的意图，请再说一遍~~")]}
 
 # 2.创建Graph，用Edge连接Node
-async def init_insurance_agent(checkpointer):
+async def init_insurance_agent(checkpointer, config: RuntimeSettings):
     # 建造器
     builder = StateGraph(InsuranceAgentState)
 
     # 添加节点
     builder.add_node("route", route_node)
-    builder.add_node("recommendation_plan",await init_insurance_advisor())
+    builder.add_node("recommendation_plan",await init_insurance_advisor(config))
     builder.add_node("chitchat", init_chitchat_agent())
     builder.add_node("claim", claim_node)
     builder.add_node("human_handoff", human_handoff_node)

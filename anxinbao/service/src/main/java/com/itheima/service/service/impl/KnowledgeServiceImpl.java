@@ -39,6 +39,14 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         return send(agent.method(HttpMethod.valueOf(method)).uri(path).headers(headers -> headers.setBearerAuth(token)));
     }
 
+    /** 转发管理配置，调用方负责限定允许访问的内部路径。 */
+    @Override
+    public String requestJson(String token, String path, String body) {
+        auth.requireAdmin(token);
+        return send(agent.post().uri(path).headers(headers -> headers.setBearerAuth(token))
+                .contentType(MediaType.APPLICATION_JSON).body(body));
+    }
+
     /** 限制文件大小，随后把 PDF 交给 Python 保存和解析。 */
     @Override
     public String upload(String token, long productId, String filename, InputStream body) {
@@ -66,6 +74,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
                 case 400 -> "请选择有效的 PDF 和商品";
                 case 404 -> "知识库任务或商品不存在";
                 case 409 -> "任务状态已变更，请刷新后重试";
+                case 422 -> "配置格式无效，请检查模型名称和提示词长度";
                 case 413 -> "PDF 最大 20 MB";
                 default -> "知识库服务暂时无法完成请求";
             });

@@ -59,6 +59,39 @@ public class AdminController {
                 "/internal/knowledge/jobs/" + id + "/" + action));
     }
 
+    /** 校验管理员身份后，通过 Python 删除指定条款任务。 */
+    @DeleteMapping("/knowledge/jobs/{id}")
+    public ResponseEntity<Void> deleteKnowledgeJob(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                                    @PathVariable UUID id) {
+        knowledge.request(AuthController.bearerToken(authorization), "DELETE", "/internal/knowledge/jobs/" + id);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    /** 查询当前 Agent 配置及发布历史。 */
+    @GetMapping("/agent-config")
+    public ResponseEntity<String> agentConfig(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        return knowledgeResponse(knowledge.request(AuthController.bearerToken(authorization), "GET", "/internal/agent-config"));
+    }
+
+    /** 测试或发布配置，模型服务凭证由 Python 管理。 */
+    @PostMapping({"/agent-config/{action}", "/agent-config/{action}/{kind}"})
+    public ResponseEntity<String> updateAgentConfig(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @PathVariable String action, @PathVariable(required = false) String kind, @RequestBody(required = false) String body) {
+        String token = AuthController.bearerToken(authorization);
+        if ("rollback".equals(action) && kind != null && ("default".equals(kind) || kind.matches("[0-9a-fA-F-]{36}"))) {
+            return knowledgeResponse(knowledge.request(token, "POST", "/internal/agent-config/rollback/" + kind));
+        }
+        if (body != null && body.length() <= 65536) {
+            if ("publish".equals(action) && kind == null) {
+                return knowledgeResponse(knowledge.requestJson(token, "/internal/agent-config/publish", body));
+            }
+            if ("test".equals(action) && kind != null && List.of("chat", "embedding", "rerank").contains(kind)) {
+                return knowledgeResponse(knowledge.requestJson(token, "/internal/agent-config/test/" + kind, body));
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "无效的配置操作");
+    }
+
     private ResponseEntity<String> knowledgeResponse(String body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_JSON).body(body);
     }

@@ -1,9 +1,12 @@
+import json
+
 from fastapi.sse import ServerSentEvent
 from langchain.messages import HumanMessage
 from langchain_core.messages import AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.chat_thread.service import latest_recommendation
 from app.modules.chat_thread.repository import ChatThreadRepository
 from app.modules.chat_thread.exceptions import ChatThreadNotFound
 from .schema import ChatRequest
@@ -48,5 +51,10 @@ class ChatService:
                     yield ServerSentEvent(data=data.text, event="message")
                 elif data.get('delta') and data['delta'].get('text'):
                     yield ServerSentEvent(data=data['delta'].get('text'), event="message")
+
+        snapshot = await self.agent.aget_state(config)
+        recommendation = latest_recommendation(snapshot.values.get("messages", []))
+        if recommendation is not None:
+            yield ServerSentEvent(data=json.dumps(recommendation, ensure_ascii=False), event="interrupt")
 
         yield ServerSentEvent(data="END", event="done")

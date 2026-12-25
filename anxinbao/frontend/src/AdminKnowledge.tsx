@@ -9,7 +9,7 @@ const LABELS: Record<string, string> = {
   parse_failed: '解析失败', publish_failed: '入库失败',
 };
 
-type Job = { id: string; product_id: number; filename: string; status: string; error: string | null; updated_at: string };
+type Job = { id: string; product_id: number; filename: string; status: string; error: string | null; updated_at: string; active?: boolean };
 type Preview = { markdown: string; parents: { id: string; section_path: string[]; content: string }[];
   children: { parent_id: string; content: string }[] };
 type Detail = Job & { preview: Preview | null };
@@ -25,7 +25,7 @@ export function AdminKnowledge({ token, onSessionExpired }: { token: string; onS
   const [products, setProducts] = useState<{ id: number; name: string }[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [product, setProduct] = useState<number>();
-  const [file, setFile] = useState<File>();
+  const [files, setFiles] = useState<File[]>([]);
   const [fileInput, setFileInput] = useState(0);
   const [detail, setDetail] = useState<Detail>();
   const [error, setError] = useState('');
@@ -67,20 +67,45 @@ export function AdminKnowledge({ token, onSessionExpired }: { token: string; onS
 
   async function upload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!product || !file || busy) return;
-    if (!file.name.toLowerCase().endsWith('.pdf') || file.size > 20 * 1024 * 1024) {
-      setError('请选择 20 MB 以内的 PDF');
-      return;
+    if (!product || !files.length || busy) return;
+    setBusy(true);
+    setError('');
+    const failures: string[] = [];
+    try {
+      // 逐个提交，沿用单文件大小校验，并让每个 PDF 成为可独立发布的任务。
+      for (const file of files) {
+        if (!file.name.toLowerCase().endsWith('.pdf') || file.size > 20 * 1024 * 1024) {
+          failures.push(`${file.name}：请选择 20 MB 以内的 PDF`);
+          continue;
+        }
+        try {
+          const params = new URLSearchParams({ productId: String(product), filename: file.name });
+          update(await authorizedBusinessRequest<Job>(`${PATH}?${params}`, token, {
+            method: 'POST', body: file, headers: { 'Content-Type': 'application/pdf' },
+          }));
+          setFiles((pending) => pending.filter((item) => item !== file));
+        } catch (failure) {
+          if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
+            report(failure);
+            break;
+          }
+          failures.push(`${file.name}：${failure instanceof Error ? failure.message : '上传失败'}`);
+        }
+      }
+      if (failures.length) setError(failures.join('；'));
+    } finally {
+      setFileInput((key) => key + 1);
+      setBusy(false);
     }
+  }
+
+  async function remove(job: Job) {
     setBusy(true);
     setError('');
     try {
-      const params = new URLSearchParams({ productId: String(product), filename: file.name });
-      update(await authorizedBusinessRequest<Job>(`${PATH}?${params}`, token, {
-        method: 'POST', body: file, headers: { 'Content-Type': 'application/pdf' },
-      }));
-      setFile(undefined);
-      setFileInput((key) => key + 1);
+      await authorizedBusinessRequest<void>(`${PATH}/${job.id}`, token, { method: 'DELETE' });
+      setJobs((rows) => rows.filter((row) => row.id !== job.id));
+      setDetail((opened) => opened?.id === job.id ? undefined : opened);
     } catch (failure) { report(failure); }
     finally { setBusy(false); }
   }
@@ -108,20 +133,27 @@ export function AdminKnowledge({ token, onSessionExpired }: { token: string; onS
     {error && <Alert type="error" showIcon closable message={error} onClose={() => setError('')} style={{ marginBottom: 16 }} />}
     <form onSubmit={upload} style={{ marginBottom: 16 }}>
       <Space wrap>
-        <Select aria-label="关联保险商品" placeholder="选择保险商品" value={product} onChange={setProduct} style={{ width: 250 }}
+        <Select aria-label="关联保险商品" placeholder="选择保险商品" value={product} onChange={setProduct} disabled={busy} style={{ width: 250 }}
           options={products.map(({ id, name }) => ({ value: id, label: name }))} />
-        <input key={fileInput} type="file" aria-label="选择条款 PDF" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0])} />
-        <Button htmlType="submit" type="primary" disabled={!product || !file || busy}>上传 PDF</Button>
+        <input key={fileInput} type="file" multiple disabled={busy} aria-label="选择条款 PDF" accept="application/pdf,.pdf"
+          onChange={(event) => setFiles(Array.from(event.target.files ?? []))} />
+        <Button htmlType="submit" type="primary" disabled={!product || !files.length || busy}>上传 PDF{files.length ? `（${files.length}）` : ''}</Button>
       </Space>
+      {files.length > 0 && <div>待上传：{files.map((file) => file.name).join("、")}</div>}
     </form>
     <Table rowKey="id" dataSource={jobs} loading={loading} columns={[
       { title: '文件', dataIndex: 'filename' },
       { title: '商品', render: (_, job) => products.find((item) => item.id === job.product_id)?.name ?? `#${job.product_id}` },
-      { title: '状态', render: (_, job) => <>{LABELS[job.status] ?? job.status}{job.error && <div>{job.error}</div>}</> },
+      { title: '状态', render: (_, job) => <>{job.status === 'published' ? (job.active ? '当前使用' : '历史版本') : LABELS[job.status] ?? job.status}{job.error && <div>{job.error}</div>}</> },
       { title: '更新时间', render: (_, job) => new Date(job.updated_at).toLocaleString() },
       { title: '操作', render: (_, job) => <Space>
         {actionFor(job) === 'parse' && <Button disabled={busy} onClick={() => void run(job, 'parse')}>{job.status === 'uploaded' ? '解析' : '重试解析'}</Button>}
         {['ready', 'publishing', 'publish_failed', 'published'].includes(job.status) && <Button onClick={() => void preview(job)}>查看切片</Button>}
+        <Button danger disabled={busy || ['parsing', 'publishing'].includes(job.status)} onClick={() => modal.confirm({
+          title: '删除这份文件？',
+          content: job.active ? '顾问将停止使用这份条款，后台历史版本不会自动启用。' : job.filename,
+          okText: '删除', okButtonProps: { danger: true }, cancelText: '取消', onOk: () => remove(job),
+        })}>删除</Button>
       </Space> },
     ]} />
     <Modal open={Boolean(detail)} width={900} title={detail?.filename} onCancel={() => setDetail(undefined)}

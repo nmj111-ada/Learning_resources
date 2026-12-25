@@ -1,6 +1,7 @@
+import json
 from uuid import UUID
 
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,5 +83,21 @@ class ChatThreadService:
 
         return ChatHistoryResponse(
             thread_id = thread_id,
-            messages = messages
+            messages = messages,
+            interrupt = latest_recommendation(state_snapshot.values.get("messages", [])),
         )
+
+
+def latest_recommendation(messages):
+    """取当前轮次生成的推荐卡片，忽略以前轮次和失败的工具结果。"""
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, ToolMessage) and message.name == "prepare_recommended_plan":
+            try:
+                data = json.loads(message.content)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(data, dict) and "plan" in data:
+                return data
+    return None

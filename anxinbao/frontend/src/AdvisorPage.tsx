@@ -1043,23 +1043,23 @@ function PlanInterruptCard({
       )}
       <div className="plan-actions">
         {items.length > 0 && <Button loading={savingPlan} disabled={loading} onClick={onSavePlan}>保存到我的保险</Button>}
-        <Button
+        {interrupt.action.includes('approve') && <Button
           type="primary"
           icon={<CheckCircleOutlined />}
           loading={loading}
-          disabled={savingPlan || !interrupt.action.includes('approve')}
+          disabled={savingPlan}
           onClick={onApprove}
         >
           确认保存方案
-        </Button>
-        <Button
+        </Button>}
+        {interrupt.action.includes('reject') && <Button
           danger
           icon={<StopOutlined />}
-          disabled={loading || savingPlan || !interrupt.action.includes('reject')}
+          disabled={loading || savingPlan}
           onClick={onReject}
         >
           继续调整
-        </Button>
+        </Button>}
       </div>
     </div>
   );

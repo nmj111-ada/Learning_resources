@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, authorizedBusinessRequest } from './api';
 import { AuthForm } from './AuthModal';
 import { AdminKnowledge } from './AdminKnowledge';
+import { AdminAgentConfig } from './AdminAgentConfig';
 import type { AuthSession } from './types';
 
 type Account = AuthSession['user'] & { status: string };
@@ -16,7 +17,7 @@ const PRODUCT_CATEGORIES = [
   { value: 'medical', label: '医疗险' }, { value: 'critical_illness', label: '重疾险' },
   { value: 'accident', label: '意外险' }, { value: 'life', label: '寿险' },
 ];
-type Section = 'knowledge' | 'users' | 'products';
+type Section = 'knowledge' | 'users' | 'products' | 'agent';
 
 interface Props {
   session: AuthSession | null;
@@ -56,7 +57,7 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
   }
 
   useEffect(() => {
-    if (section === 'knowledge') return;
+    if (section !== 'users' && section !== 'products') return;
     const control = new AbortController();
     const options = { signal: control.signal };
     setLoading(true);
@@ -118,6 +119,7 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
       <Typography.Title level={4} style={{ padding: '20px 16px 0' }}>安心保管理后台</Typography.Title>
       <Menu mode="inline" selectedKeys={[section]} onClick={({ key }) => setSection(key as Section)} items={[
         { key: 'knowledge', label: '知识库' }, { key: 'users', label: '用户与保单' }, { key: 'products', label: '商品管理' },
+        { key: 'agent', label: '模型与顾问配置' },
       ]} />
     </Layout.Sider>
     <Layout>
@@ -127,6 +129,7 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
       <Layout.Content style={{ padding: 24 }}>
         {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
         {section === 'knowledge' && <AdminKnowledge token={token} onSessionExpired={onSessionExpired} />}
+        {section === 'agent' && <AdminAgentConfig token={token} onSessionExpired={onSessionExpired} />}
         {section === 'users' && <Card title="用户与保单" extra={<Input.Search placeholder="用户名、邮箱或昵称" maxLength={160} onSearch={(search) => setQuery({ search, after: 0 })} />}>
           <Table rowKey="id" pagination={false} loading={loading} dataSource={accounts} columns={[
             { title: '用户名', dataIndex: 'username' }, { title: '昵称', dataIndex: 'displayName' },

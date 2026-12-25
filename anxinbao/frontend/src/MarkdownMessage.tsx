@@ -297,7 +297,7 @@ function resolveDownloadUrl(content: string): string {
     .replace(/%7Bdownload_(?:url|uri)%7D/gi, CLAIM_FORM_DOWNLOAD_URL);
 }
 
-const CLAIM_FORM_DOWNLOAD_URL = `${API_BASE}/claim-guides/application-form`;
+const CLAIM_FORM_DOWNLOAD_URL = `${API_BASE}/claims/application-form`;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

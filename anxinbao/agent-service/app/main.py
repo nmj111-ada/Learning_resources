@@ -1,3 +1,4 @@
+from asyncio import Lock
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -8,6 +9,7 @@ from app.core.config import settings
 from app.core.exceptions import ApplicationError
 from app.core.logging import configure_logging, get_logger
 from app.agents.orchestrator import init_insurance_agent
+from app.core.runtime import active_runtime, prepare_runtime_schema
 import uvicorn
 
 # 初始化日志系统
@@ -27,10 +29,14 @@ async def lifespan(app: FastAPI):
         # 1.初始化数据库连接池
         await check_database()
         await prepare_schema()
+        await prepare_runtime_schema()
         # 2.初始化Checkpointer
         checkpointer = await init_checkpointer()
         # 3.初始化Agent,并将其保存在FastAPI的全局State中，一切进入FastAPI的请求都共享这个State
-        app.state.agent = await init_insurance_agent(checkpointer)
+        app.state.checkpointer = checkpointer
+        app.state.agent_lock = Lock()
+        app.state.agent_version, config = await active_runtime()
+        app.state.agent = await init_insurance_agent(checkpointer, config)
         yield
     finally:
         logger.info("应用关闭中... ")
@@ -81,6 +87,8 @@ app.include_router(chat_thread_router)
 app.include_router(product_router)
 from app.rag.admin import router as knowledge_router, prepare_schema
 app.include_router(knowledge_router)
+from app.agents.admin import router as agent_config_router
+app.include_router(agent_config_router)
 
 if __name__ == "__main__":
     import sys

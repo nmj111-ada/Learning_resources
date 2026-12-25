@@ -9,11 +9,13 @@ import os
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from langchain_core.documents import Document
+from pymilvus import MilvusClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.core.config import APP_ROOT
+from app.core.config import APP_ROOT, settings
 from app.core.logging import get_logger
+from app.core.runtime import active_runtime
 from app.infra.database import AsyncSessionFactory
 from app.rag import open_vector_store
 from app.rag.models import ParentChunk
@@ -23,6 +25,10 @@ logger = get_logger(__name__)
 MAX_PDF_BYTES = 20 * 1024 * 1024
 MAX_MARKDOWN = 500_000
 FIELDS = "id, product_id, filename, status, error, updated_at"
+ACTIVE_RELEASE = """EXISTS (
+    SELECT 1 FROM knowledge_releases r WHERE r.product_id = knowledge_jobs.product_id
+    AND r.collection = 'insurance_release_' || replace(knowledge_jobs.attempt::text, '-', '')
+) AS active"""
 
 
 class ProductRemovedError(RuntimeError):
@@ -74,18 +80,62 @@ router = APIRouter(prefix="/internal/knowledge/jobs", dependencies=[Depends(requ
 @router.get("")
 async def list_jobs():
     async with AsyncSessionFactory() as session:
-        rows = await session.execute(text(f"SELECT {FIELDS} FROM knowledge_jobs ORDER BY updated_at DESC LIMIT 100"))
+        rows = await session.execute(text(f"SELECT {FIELDS}, {ACTIVE_RELEASE} FROM knowledge_jobs ORDER BY updated_at DESC LIMIT 100"))
         return [dict(row) for row in rows.mappings()]
 
 
 @router.get("/{job_id}")
 async def detail(job_id: UUID):
     async with AsyncSessionFactory() as session:
-        row = (await session.execute(text(f"SELECT {FIELDS}, preview FROM knowledge_jobs WHERE id = :id"),
+        row = (await session.execute(text(f"SELECT {FIELDS}, {ACTIVE_RELEASE}, preview FROM knowledge_jobs WHERE id = :id"),
                                      {"id": job_id})).mappings().first()
         if row is None:
             raise HTTPException(404)
         return dict(row)
+
+
+def drop_release_collection(collection: str):
+    client = MilvusClient(uri=settings.rag.milvus_url, timeout=5)
+    try:
+        if client.has_collection(collection):
+            client.drop_collection(collection)
+    finally:
+        client.close()
+
+
+@router.delete("/{job_id}", status_code=204)
+async def delete_job(job_id: UUID):
+    """删除上传任务和对应条款。仅在删除当前版本时清除商品的后台发布指针。"""
+    collection = None
+    async with AsyncSessionFactory.begin() as session:
+        product_id = await session.scalar(text("SELECT product_id FROM knowledge_jobs WHERE id = :id"), {"id": job_id})
+        if product_id is None:
+            raise HTTPException(404)
+        # 与发布统一按商品再任务的顺序加锁，避免删除时发布指针被并发改写。
+        await session.scalar(text("SELECT id FROM products WHERE id = :id FOR NO KEY UPDATE"), {"id": product_id})
+        job = (await session.execute(text("""
+            SELECT status, attempt, preview->'parents' AS parents FROM knowledge_jobs WHERE id = :id FOR UPDATE
+        """), {"id": job_id})).mappings().first()
+        if job is None:
+            raise HTTPException(404)
+        if job["status"] in ("parsing", "publishing"):
+            raise HTTPException(409)
+        if job["attempt"] and job["status"] in ("published", "publish_failed"):
+            collection = f"insurance_release_{job['attempt'].hex}"
+            await session.execute(text("""
+                DELETE FROM knowledge_releases WHERE product_id = :product AND collection = :collection
+            """), {"product": product_id, "collection": collection})
+        if job["status"] == "published" and job["parents"]:
+            await session.execute(text("""
+                DELETE FROM parent_chunks WHERE product_id = :product AND id = ANY(:ids)
+            """), {"product": product_id, "ids": [UUID(parent["id"]) for parent in job["parents"]]})
+        await session.execute(text("DELETE FROM knowledge_jobs WHERE id = :id"), {"id": job_id})
+    # 先提交数据库变更，再清理独立集合。即使 Milvus 暂时不可用，顾问也不会再使用已删除的版本。
+    if collection:
+        try:
+            await to_thread(drop_release_collection, collection)
+        except Exception as exc:
+            logger.warning("知识库向量集合清理失败", collection=collection, error_type=type(exc).__name__)
 
 
 @router.post("")
@@ -130,8 +180,8 @@ def parse_pdf(pdf: bytes, product_id: int, filename: str):
         pipeline.close()
 
 
-def write_vectors(collection: str, product_id: int, sources: list[dict]):
-    store = open_vector_store(collection)
+def write_vectors(collection: str, product_id: int, sources: list[dict], embedding_model: str):
+    store = open_vector_store(collection, embedding_model)
     try:
         store.add_documents([Document(page_content=chunk["content"], metadata={
             "product_id": product_id, "parent_id": chunk["parent_id"],
@@ -158,7 +208,8 @@ async def run_job(job_id: UUID, attempt: UUID, action: str):
         else:
             # 每次尝试用独立集合。向量写完后才在 PostgreSQL 同一事务提交父块和检索指针。
             collection = f"insurance_release_{attempt.hex}"
-            await to_thread(write_vectors, collection, job["product_id"], job["preview"]["children"])
+            _, config = await active_runtime()
+            await to_thread(write_vectors, collection, job["product_id"], job["preview"]["children"], config.embedding_model)
             async with AsyncSessionFactory.begin() as session:
                 # 发布提交时再次检查商品，防止向量写入期间商品被删除。
                 product = await session.scalar(text("""
@@ -176,9 +227,10 @@ async def run_job(job_id: UUID, attempt: UUID, action: str):
                                              clause_name=job["filename"], section_path=parent["section_path"],
                                              content=parent["content"]) for parent in job["preview"]["parents"]])
                 await session.execute(text("""
-                    INSERT INTO knowledge_releases (product_id, collection) VALUES (:product, :collection)
-                    ON CONFLICT (product_id) DO UPDATE SET collection = EXCLUDED.collection
-                """), {"product": job["product_id"], "collection": collection})
+                    INSERT INTO knowledge_releases (product_id, collection, embedding_model)
+                    VALUES (:product, :collection, :model) ON CONFLICT (product_id) DO UPDATE
+                    SET collection = EXCLUDED.collection, embedding_model = EXCLUDED.embedding_model
+                """), {"product": job["product_id"], "collection": collection, "model": config.embedding_model})
     except Exception as exc:
         logger.error(f"知识库任务 {job_id} {action} 失败 ({type(exc).__name__})")
         status = f"{action}_failed"
