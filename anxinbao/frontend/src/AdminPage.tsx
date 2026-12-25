@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Form, Input, Layout, Menu, Modal, Select, Space, Table, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, InputNumber, Layout, Menu, Modal, Popconfirm, Select, Space, Table, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 
 import { ApiError, authorizedBusinessRequest } from './api';
@@ -10,7 +10,12 @@ type Account = AuthSession['user'] & { status: string };
 type Policy = { id: string; number: string; product: string; status: string; effectiveAt: string; expiresAt: string | null };
 type Product = { id: number; name: string; description: string | null; highlights: string[]; status: string;
   updatedAt: string; updatedBy: string | null };
-type Edit = { name: string; description: string; highlights: string; status: string };
+type Edit = { name: string; description: string; highlights: string; status: string;
+  category?: string; insurer?: string; clauseName?: string; minPremium?: string };
+const PRODUCT_CATEGORIES = [
+  { value: 'medical', label: '医疗险' }, { value: 'critical_illness', label: '重疾险' },
+  { value: 'accident', label: '意外险' }, { value: 'life', label: '寿险' },
+];
 type Section = 'knowledge' | 'users' | 'products';
 
 interface Props {
@@ -39,7 +44,8 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [query, setQuery] = useState({ search: '', after: 0 });
   const [policyQuery, setPolicyQuery] = useState<{ account: Account; offset: number }>();
-  const [editing, setEditing] = useState<Product>();
+  const [editing, setEditing] = useState<Product | 'new'>();
+  const [changing, setChanging] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const token = session.access_token;
@@ -73,17 +79,38 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
   }, [policyQuery, token]);
 
   async function save(values: Edit) {
-    if (!editing) return;
+    if (!editing || saving) return;
     setSaving(true);
     setError('');
     try {
-      await authorizedBusinessRequest<void>(`/admin/products/${editing.id}`, token, {
-        method: 'PUT', body: JSON.stringify({ ...values, highlights: (values.highlights ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) }),
-      });
+      const body = JSON.stringify({ ...values, highlights: (values.highlights ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) });
+      if (editing === 'new') {
+        await authorizedBusinessRequest<{ id: number }>('/admin/products', token, { method: 'POST', body });
+      } else {
+        await authorizedBusinessRequest<void>(`/admin/products/${editing.id}`, token, { method: 'PUT', body });
+      }
       setEditing(undefined);
       setProducts(await authorizedBusinessRequest<Product[]>('/admin/products', token));
     } catch (failure) { report(failure); }
     finally { setSaving(false); }
+  }
+
+  async function changeProduct(product: Product, action: 'status' | 'delete') {
+    if (changing) return;
+    const path = `/admin/products/${product.id}`;
+    setChanging(true);
+    setError('');
+    try {
+      if (action === 'delete') {
+        await authorizedBusinessRequest<void>(path, token, { method: 'DELETE' });
+        setProducts((rows) => rows.filter((row) => row.id !== product.id));
+      } else {
+        const status = product.status === 'active' ? 'inactive' : 'active';
+        await authorizedBusinessRequest<void>(`${path}/status`, token, { method: 'PATCH', body: JSON.stringify({ status }) });
+      }
+      setProducts(await authorizedBusinessRequest<Product[]>('/admin/products', token));
+    } catch (failure) { report(failure); }
+    finally { setChanging(false); }
   }
 
   return <Layout style={{ minHeight: '100vh' }}>
@@ -111,12 +138,21 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
             <Button disabled={loading || accounts.length < 50} onClick={() => setQuery({ ...query, after: accounts[accounts.length - 1].id })}>下一页</Button>
           </Space>
         </Card>}
-        {section === 'products' && <Card title="商品管理">
+        {section === 'products' && <Card title="商品管理" extra={<Button type="primary" disabled={changing} onClick={() => { setError(''); setEditing('new'); }}>新增商品</Button>}>
           <Table rowKey="id" loading={loading} dataSource={products} columns={[
             { title: '商品名称', dataIndex: 'name' }, { title: '状态', dataIndex: 'status', render: (value) => value === 'active' ? '上架' : '下架' },
             { title: '最后修改人', dataIndex: 'updatedBy', render: (value) => value ?? '—' },
             { title: '更新时间', dataIndex: 'updatedAt', render: (value) => new Date(value).toLocaleString() },
-            { title: '操作', render: (_, product) => <Button type="link" onClick={() => setEditing(product)}>编辑</Button> },
+            { title: '操作', render: (_, product) => <Space wrap>
+              <Button type="link" disabled={changing} onClick={() => { setError(''); setEditing(product); }}>编辑</Button>
+              <Button type="link" disabled={changing} onClick={() => void changeProduct(product, 'status')}>
+                {product.status === 'active' ? '下架' : '上架'}
+              </Button>
+              <Popconfirm title={`删除「${product.name}」？`} description="商品将从商城和管理列表移除，已有订单与保单会保留。"
+                okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => changeProduct(product, 'delete')}>
+                <Button type="link" danger disabled={changing}>删除</Button>
+              </Popconfirm>
+            </Space> },
           ]} />
         </Card>}
       </Layout.Content>
@@ -132,14 +168,25 @@ function Workspace({ session, onBack, onLogout, onSessionExpired }: Pick<Props, 
         <Button disabled={policies.length < 50} onClick={() => setPolicyQuery({ ...policyQuery, offset: policyQuery.offset + 50 })}>下一页</Button>
       </Space>}
     </Modal>
-    <Modal open={Boolean(editing)} title="编辑商品" onCancel={() => setEditing(undefined)} closable={!saving} maskClosable={!saving} footer={null} destroyOnHidden>
+    <Modal open={Boolean(editing)} title={editing === 'new' ? '新增商品' : '编辑商品'} onCancel={() => { if (!saving) setEditing(undefined); }} closable={!saving} maskClosable={!saving} footer={null} destroyOnHidden>
       {error && <Alert type="error" showIcon message={error} />}
-      {editing && <Form<Edit> key={editing.id} layout="vertical" disabled={saving} onFinish={save}
-        initialValues={{ ...editing, highlights: editing.highlights.join('\n') }}>
+      {editing && <Form<Edit> key={editing === 'new' ? 'new' : editing.id} layout="vertical" disabled={saving} onFinish={save}
+        initialValues={editing === 'new' ? {} : { ...editing, highlights: editing.highlights.join('\n') }}>
         <Form.Item name="name" label="名称" rules={[{ required: true, max: 200, whitespace: true }]}><Input maxLength={200} /></Form.Item>
+        {editing === 'new' && <>
+          <Form.Item name="category" label="分类" rules={[{ required: true }]}><Select options={PRODUCT_CATEGORIES} /></Form.Item>
+          <Form.Item name="insurer" label="保险公司" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
+          <Form.Item name="clauseName" label="条款 PDF 文件名" rules={[{ required: true, pattern: /\.pdf$/i, message: '请输入以 .pdf 结尾的文件名' }]}>
+            <Input maxLength={300} placeholder="例如：产品条款.pdf" />
+          </Form.Item>
+          <Form.Item name="minPremium" label="年参考保费（元）" rules={[{ required: true }]}>
+            <InputNumber stringMode min="0" max="999999999999.99" precision={2} style={{ width: '100%' }} />
+          </Form.Item>
+        </>}
         <Form.Item name="description" label="描述"><Input.TextArea rows={4} maxLength={10000} /></Form.Item>
         <Form.Item name="highlights" label="亮点（每行一条）"><Input.TextArea rows={4} /></Form.Item>
-        <Form.Item name="status" label="状态" rules={[{ required: true }]}><Select options={[{ value: 'active', label: '上架' }, { value: 'inactive', label: '下架' }]} /></Form.Item>
+        {editing !== 'new' && <Form.Item name="status" label="状态" rules={[{ required: true }]}><Select options={[{ value: 'active', label: '上架' }, { value: 'inactive', label: '下架' }]} /></Form.Item>}
+        {editing === 'new' && <Typography.Paragraph type="secondary">新增商品默认下架，可在列表中上架。</Typography.Paragraph>}
         <Button type="primary" htmlType="submit" loading={saving}>保存</Button>
       </Form>}
     </Modal>

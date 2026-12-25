@@ -80,6 +80,27 @@ public class AdminController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(admin.products(AuthController.bearerToken(authorization)));
     }
 
+    @PostMapping("/products")
+    public ResponseEntity<Map<String, Long>> create(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                                  @RequestBody ProductCreate input) {
+        long id = admin.createProduct(AuthController.bearerToken(authorization), input);
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id));
+    }
+
+    @PatchMapping("/products/{id}/status")
+    public ResponseEntity<Void> changeStatus(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                             @PathVariable long id, @RequestBody ProductStatus input) {
+        admin.changeProductStatus(AuthController.bearerToken(authorization), id, input.status());
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/products/{id}")
+    public ResponseEntity<Void> delete(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+                                       @PathVariable long id) {
+        admin.deleteProduct(AuthController.bearerToken(authorization), id);
+        return ResponseEntity.noContent().build();
+    }
+
     @PutMapping("/products/{id}")
     public ResponseEntity<Void> update(@RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
                                        @PathVariable long id, @RequestBody ProductEdit edit) {

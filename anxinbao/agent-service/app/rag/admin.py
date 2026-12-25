@@ -17,12 +17,16 @@ from app.core.logging import get_logger
 from app.infra.database import AsyncSessionFactory
 from app.rag import open_vector_store
 from app.rag.models import ParentChunk
-from app.rag.pipeline import RAGPipeline
+from app.rag.pipeline import DocumentParseError, RAGPipeline
 
 logger = get_logger(__name__)
 MAX_PDF_BYTES = 20 * 1024 * 1024
 MAX_MARKDOWN = 500_000
 FIELDS = "id, product_id, filename, status, error, updated_at"
+
+
+class ProductRemovedError(RuntimeError):
+    """发布期间关联商品已被移除。"""
 
 
 async def prepare_schema():
@@ -97,7 +101,7 @@ async def upload(request: Request, product_id: int, filename: str):
     if not buffer.startswith(b"%PDF-"):
         raise HTTPException(400)
     async with AsyncSessionFactory.begin() as session:
-        exists = await session.scalar(text("SELECT id FROM products WHERE id = :id"), {"id": product_id})
+        exists = await session.scalar(text("SELECT id FROM products WHERE id = :id AND status <> 'deleted' FOR SHARE"), {"id": product_id})
         if exists is None:
             raise HTTPException(404)
         row = await session.execute(text(f"""
@@ -115,10 +119,10 @@ def parse_pdf(pdf: bytes, product_id: int, filename: str):
             path.write_bytes(pdf)
             markdown = pipeline.parse_file(path)
         if len(markdown) > MAX_MARKDOWN:
-            raise ValueError("Markdown exceeds preview limit")
+            raise DocumentParseError("整理后的 Markdown 超出预览大小限制，请拆分文档后上传。")
         parents, children = pipeline.chunk(markdown, SimpleNamespace(id=product_id, clause_name=filename))
         if not parents or not children:
-            raise ValueError("No chunks produced")
+            raise DocumentParseError("正文没有生成父子切片，请检查 PDF 是否包含可识别的文本。")
         return {"markdown": markdown,
                 "parents": [{"id": str(p.id), "section_path": p.section_path, "content": p.content} for p in parents],
                 "children": [{"parent_id": c.metadata["parent_id"], "content": c.page_content} for c in children]}
@@ -156,6 +160,12 @@ async def run_job(job_id: UUID, attempt: UUID, action: str):
             collection = f"insurance_release_{attempt.hex}"
             await to_thread(write_vectors, collection, job["product_id"], job["preview"]["children"])
             async with AsyncSessionFactory.begin() as session:
+                # 发布提交时再次检查商品，防止向量写入期间商品被删除。
+                product = await session.scalar(text("""
+                    SELECT id FROM products WHERE id = :id AND status <> 'deleted' FOR SHARE
+                """), {"id": job["product_id"]})
+                if product is None:
+                    raise ProductRemovedError
                 result = await session.execute(text("""
                     UPDATE knowledge_jobs SET status = 'published', updated_at = CURRENT_TIMESTAMP
                       WHERE id = :id AND attempt = :attempt RETURNING id
@@ -173,6 +183,10 @@ async def run_job(job_id: UUID, attempt: UUID, action: str):
         logger.error(f"知识库任务 {job_id} {action} 失败 ({type(exc).__name__})")
         status = f"{action}_failed"
         error = "解析失败，请检查 PDF、MinerU 和模型服务后重试" if action == "parse" else "入库失败，请检查 Ollama 和 Milvus 后重试"
+        if action == "parse" and isinstance(exc, DocumentParseError):
+            error = str(exc)
+        elif isinstance(exc, ProductRemovedError):
+            error = "关联商品已删除，条款无法发布。"
         async with AsyncSessionFactory.begin() as session:
             await session.execute(text("""
                 UPDATE knowledge_jobs SET status = :status, error = :error, updated_at = CURRENT_TIMESTAMP
@@ -197,7 +211,9 @@ async def start(job_id: UUID, action: str, background: BackgroundTasks):
             """))
             result = await session.execute(text(f"""
                 UPDATE knowledge_jobs SET status = :running, attempt = :attempt, error = NULL, updated_at = CURRENT_TIMESTAMP
-                WHERE id = :id AND status IN (:initial, :failed) RETURNING {FIELDS}
+                WHERE id = :id AND status IN (:initial, :failed)
+                    AND EXISTS (SELECT 1 FROM products WHERE id = knowledge_jobs.product_id AND status <> 'deleted')
+                RETURNING {FIELDS}
             """), {"running": running, "attempt": attempt, "id": job_id, "initial": initial, "failed": f"{action}_failed"})
             row = result.mappings().first()
             if row is None:

@@ -1,9 +1,14 @@
 from asyncio import to_thread
 from pymilvus import Function, FunctionType
+from pymilvus.exceptions import MilvusException
+
+from app.core.logging import get_logger
 from sqlalchemy import text
 
 from app.infra.database import AsyncSessionFactory
 from .repository import ParentChunkRepository
+
+logger = get_logger(__name__)
 
 
 def create_cross_encoder_ranker(query: str):
@@ -30,15 +35,25 @@ class ParentChunkRetriever:
             version = await session.scalar(text(
                 "SELECT collection FROM knowledge_releases WHERE product_id = :product_id"
             ), {"product_id": product_id})
-        def search():
+        def search_with(reranker=None):
             store = open_vector_store(version or "insurance_collection")
             try:
                 return store.similarity_search(
-                    query, k=k, fetch_k=10, expr=f"product_id == {product_id}",
-                    reranker=create_cross_encoder_ranker(query),
+                    query, k=k, fetch_k=max(10, k), expr=f"product_id == {product_id}", reranker=reranker,
                 )
             finally:
                 store.client.close()
+
+        def search():
+            try:
+                return search_with(create_cross_encoder_ranker(query))
+            except MilvusException as failure:
+                message = str(failure).lower()
+                # 精排凭证失效时，用新的查询对象退回基础混合排序。
+                if "invalidapikey" not in message and not ("401" in message and "unauthorized" in message):
+                    raise
+                logger.warning("条款精排认证失败，改用基础混合检索", product_id=product_id)
+                return search_with()
 
         child_chunks = await to_thread(search)
 

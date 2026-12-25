@@ -1,6 +1,9 @@
 from pathlib import Path
 from uuid import uuid4
 
+from httpx import HTTPStatusError
+from mineru.exceptions import AuthError, NoAuthClientError, QuotaExceededError, TimeoutError as MinerUTimeout
+
 from langchain.chat_models import init_chat_model
 from langchain_core.documents import Document
 from langchain_milvus import Milvus
@@ -28,6 +31,10 @@ MARKDOWN_OPTIMIZATION_PROMPT = """
 """.strip()
 
 
+class DocumentParseError(RuntimeError):
+    """可直接展示给管理员的固定提示，避免日志和页面泄露服务响应。"""
+
+
 class RAGPipeline:
 
     def __init__(self, vector_store: Milvus | None) -> None:
@@ -35,13 +42,6 @@ class RAGPipeline:
 
         # 1.初始化文档解析工具
         self._mineru = MinerU(settings.rag.mineru_token)
-
-        self._model = init_chat_model(
-            settings.llm.chat_model,
-            api_key=settings.llm.api_key,
-            extra_body={"thinking": {"type": "disabled"}},
-            max_tokens=10000,
-        )
 
         # 2.初始化文档切分工具
         self._markdown_splitter = MarkdownHeaderTextSplitter(
@@ -81,17 +81,41 @@ class RAGPipeline:
 
     def parse_file(self, file_path: Path) -> str:
         """复用课程链路解析指定的 PDF 并整理 Markdown。"""
-        result = self._mineru.extract(str(file_path))
+        try:
+            result = self._mineru.extract(str(file_path), timeout=300)
+        except (AuthError, NoAuthClientError) as exc:
+            raise DocumentParseError("MinerU 认证失败，请检查或更新 MINERU_TOKEN，重启 Python 后重试。") from exc
+        except HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                raise DocumentParseError("MinerU 拒绝请求，请检查 MINERU_TOKEN 是否有效且有解析权限，重启 Python 后重试。") from exc
+            raise DocumentParseError("MinerU 请求失败，请检查服务和网络后重试。") from exc
+        except QuotaExceededError as exc:
+            raise DocumentParseError("MinerU 解析额度已用完，请恢复额度后重试。") from exc
+        except MinerUTimeout as exc:
+            raise DocumentParseError("MinerU 解析超时，请稍后重试。") from exc
+        except Exception as exc:
+            raise DocumentParseError("MinerU 提取正文失败，请检查 PDF 是否可正常打开且未加密。") from exc
+        if not result.markdown or not result.markdown.strip():
+            raise DocumentParseError("MinerU 没有提取到正文，请检查 PDF 是否包含可识别的内容。")
 
-        # 2.使用大模型优化Markdown
-        response = self._model.invoke(
-            [
+        # 先确认 MinerU 有输出，再调用模型整理标题和表格。
+        try:
+            model = init_chat_model(
+                settings.llm.chat_model,
+                api_key=settings.llm.api_key,
+                extra_body={"thinking": {"type": "disabled"}},
+                max_tokens=10000,
+            )
+            response = model.invoke([
                 {"role": "system", "content": MARKDOWN_OPTIMIZATION_PROMPT},
                 {"role": "user", "content": result.markdown},
-            ]
-        )
+            ])
+        except Exception as exc:
+            if getattr(exc, "status_code", None) in (401, 403):
+                raise DocumentParseError("Markdown 整理模型认证失败，请检查聊天模型凭证和权限。") from exc
+            raise DocumentParseError("Markdown 整理模型调用失败，请检查聊天模型配置和网络。") from exc
         if not isinstance(response.content, str) or not response.content.strip():
-            raise ValueError("Markdown output is empty")
+            raise DocumentParseError("Markdown 整理模型返回空正文，请检查 PDF 内容后重试。")
         return response.content
 
     def chunk(

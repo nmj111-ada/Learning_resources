@@ -55,15 +55,38 @@ public class AdminMapper {
     public List<Product> products() {
         return jdbc.sql("""
                 SELECT p.id, p.name, p.description, p.highlights, p.status, p.updated_at, u.username AS updated_by
-                FROM products p LEFT JOIN users u ON u.id = p.updated_by ORDER BY p.id
+                FROM products p LEFT JOIN users u ON u.id = p.updated_by
+                WHERE p.status <> 'deleted' ORDER BY p.id
                 """).query(PRODUCT).list();
+    }
+
+    public long insert(long adminId, ProductCreate input) {
+        return jdbc.sql("""
+                INSERT INTO products (name, category, insurer, clause_name, min_premium, description,
+                                      highlights, status, updated_by)
+                VALUES (:name, :category, :insurer, :clause, :premium, :description,
+                        string_to_array(:highlights, chr(10)), 'inactive', :adminId)
+                RETURNING id
+                """).param("name", input.name()).param("category", input.category())
+                .param("insurer", input.insurer()).param("clause", input.clauseName())
+                .param("premium", input.minPremium()).param("description", input.description())
+                .param("highlights", String.join("\n", input.highlights())).param("adminId", adminId)
+                .query(Long.class).single();
+    }
+
+    public boolean changeStatus(long productId, long adminId, String status) {
+        // 已删除商品不能被旧页面重新上架；历史保单仍通过原商品 ID 查到名称。
+        return jdbc.sql("""
+                UPDATE products SET status = :status, updated_at = CURRENT_TIMESTAMP, updated_by = :adminId
+                WHERE id = :id AND status <> 'deleted'
+                """).param("status", status).param("adminId", adminId).param("id", productId).update() == 1;
     }
 
     public boolean update(long productId, long adminId, ProductEdit edit) {
         return jdbc.sql("""
                 UPDATE products SET name = :name, description = :description,
                     highlights = string_to_array(:highlights, chr(10)), status = :status,
-                    updated_at = CURRENT_TIMESTAMP, updated_by = :adminId WHERE id = :id
+                    updated_at = CURRENT_TIMESTAMP, updated_by = :adminId WHERE id = :id AND status <> 'deleted'
                 """).param("name", edit.name()).param("description", edit.description())
                 .param("highlights", String.join("\n", edit.highlights())).param("status", edit.status())
                 .param("adminId", adminId).param("id", productId).update() == 1;
